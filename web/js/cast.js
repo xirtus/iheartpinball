@@ -26,56 +26,8 @@ const POSES = {
     const c = 0.25 + 0.2 * Math.sin(t * 16);
     return { L: [V(0.25, -0.55, 0.8), V(-c, 0.15, 1)], R: [V(-0.25, -0.55, 0.8), V(c, 0.15, 1)], sway: 0.03, bounce: 0.02 };
   },
-  // the classic pin-up: one hand behind her head, the other on her hip
-  pinup: t => ({ L: [V(0.62, -0.55, -0.15), V(-0.55, -0.25, 0.45)], R: [V(-0.55, 0.8, -0.05), V(0.65, 0.35, -0.35)], sway: 0, bounce: 0 }),
   despair: t => ({ L: [V(0.55, 0.55, 0.45), V(-0.5, 0.65, 0.2)], R: [V(-0.55, 0.55, 0.45), V(0.5, 0.65, 0.2)], sway: 0.02, bounce: 0, slump: 0.25 }),
 };
-
-/**
- * Fishnet stockings painted onto the legs in the shader: a diamond net over the skin from the
- * ankle to the upper thigh, finished with a lace band. Leg vertices are found from the skin
- * weights on the leg bones, so hands hanging beside the thighs stay bare.
- */
-const NET_COLORS = [0x120608, 0x1a0a10, 0x2a0c14, 0x0c0608];
-function fishnets(mesh, i) {
-  const geo = mesh.geometry, bones = mesh.skeleton.bones;
-  const legBone = bones.map(b => /(Up)?Leg$|Foot$|ToeBase$/.test(b.name) ? 1 : 0);
-  const si = geo.attributes.skinIndex, sw = geo.attributes.skinWeight, pos = geo.attributes.position, n = pos.count;
-  const leg = new Float32Array(n);
-  let y0 = Infinity, y1 = -Infinity;
-  for (let v = 0; v < n; v++) {
-    let w = 0; for (let k = 0; k < 4; k++) w += legBone[si.getComponent(v, k)] * sw.getComponent(v, k);
-    leg[v] = w; const y = pos.getY(v); y0 = Math.min(y0, y); y1 = Math.max(y1, y);
-  }
-  geo.setAttribute('legness', new THREE.BufferAttribute(leg, 1));
-  const mat = mesh.material.clone();
-  const col = new THREE.Color(NET_COLORS[i % NET_COLORS.length]);
-  mat.onBeforeCompile = sh => {
-    sh.uniforms.netY = { value: new THREE.Vector2(y0, y1) };
-    sh.uniforms.netCol = { value: col };
-    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute float legness;\nvarying float vLeg;\nvarying vec3 vRest;\nvarying vec3 vRestN;')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvLeg = legness; vRest = position; vRestN = normal;');
-    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform vec2 netY;\nuniform vec3 netCol;\nvarying float vLeg;\nvarying vec3 vRest;\nvarying vec3 vRestN;')
-      .replace('#include <map_fragment>', `#include <map_fragment>
-      {
-        float h = (vRest.y - netY.x) / (netY.y - netY.x);
-        float top = 0.40, cell = (netY.y - netY.x) * 0.008;
-        float on = smoothstep(0.55, 0.85, vLeg) * step(0.004, h) * (1.0 - step(top, h));
-        if (on > 0.0) {
-          vec3 an = abs(normalize(vRestN));
-          float side = vRest.z * an.x / max(an.x + an.z, 1e-4) + vRest.x * an.z / max(an.x + an.z, 1e-4);
-          vec2 q = vec2(side + vRest.y, side - vRest.y) / cell;
-          vec2 f = abs(fract(q) - 0.5);
-          float thread = 1.0 - smoothstep(0.05, 0.12, min(f.x, f.y));
-          float band = smoothstep(top - 0.022, top - 0.018, h);
-          float sheer = 0.18;
-          diffuseColor.rgb = mix(diffuseColor.rgb, netCol, on * clamp(max(thread * 0.92, band * 0.95) + sheer, 0.0, 1.0));
-        }
-      }`);
-  };
-  mat.customProgramCacheKey = () => 'fishnet';
-  mesh.material = mat;
-}
 
 export class Cast {
   constructor(parent, spots, T) {
@@ -98,7 +50,7 @@ export class Cast {
     holder.add(model);
     holder.position.copy(this.T(spot.x, spot.y, spot.h || 0));
     holder.rotation.y = spot.face || 0;
-    model.traverse(o => { if (o.isMesh) { o.castShadow = true; o.frustumCulled = false; if (o.material) { o.material.envMapIntensity = 0.6; } if (o.isSkinnedMesh) fishnets(o, i); } });
+    model.traverse(o => { if (o.isMesh) { o.castShadow = true; o.frustumCulled = false; if (o.material) { o.material.envMapIntensity = 0.6; } } });
     this.parent.add(holder);
     const bone = n => { let b = null; model.traverse(o => { if (!b && o.isBone && o.name === n) b = o; }); return b; };
     const B = { hips: bone('Hips'), spine: bone('Spine01') || bone('Spine'), chest: bone('Spine02'), head: bone('Head'), neck: bone('neck'),
@@ -161,39 +113,3 @@ export class Cast {
   }
 }
 
-/**
- * A pin-up portrait for the backglass: one of the cast in a classic pin-up stance (hand behind
- * her head, hand on her hip, one knee popped) wearing her swimsuit and the fishnets, rendered
- * once into a transparent canvas the 2D artwork can paint from.
- */
-export function pinupPortrait(file = 'cast-freckled-bikini', { w = 420, h = 840, mirror = false } = {}) {
-  return new Promise(resolve => {
-    new GLTFLoader().load(`assets/cast/${file}.glb`, gltf => {
-      const canvas = document.createElement('canvas'); canvas.width = w; canvas.height = h;
-      const r = new THREE.WebGLRenderer({ canvas, alpha: true, antialias: true, preserveDrawingBuffer: true });
-      r.outputColorSpace = THREE.SRGBColorSpace; r.toneMapping = THREE.ACESFilmicToneMapping; r.toneMappingExposure = 1.15;
-      r.setClearColor(0x000000, 0);
-      const scene = new THREE.Scene();
-      scene.add(new THREE.HemisphereLight(0xffd6c8, 0x3a0a18, 1.1));
-      const key = new THREE.DirectionalLight(0xffe2d0, 2.4); key.position.set(0.3, 0.5, 0.6); scene.add(key);
-      const rim = new THREE.DirectionalLight(0xff5f8a, 2.2); rim.position.set(-0.5, 0.3, -0.5); scene.add(rim);
-      const cast = new Cast(scene, [], (x, y, hh) => new THREE.Vector3(x, hh, -y));
-      cast.add(gltf.scene, { x: 0, y: 0, h: 0, face: mirror ? -0.35 : 0.35 }, 0);
-      const f = cast.figures[0];
-      f.pose = f.base = 'pinup'; f.poseUntil = Infinity;
-      cast.update(0, 0, null);
-      const leg = n => { let b = null; f.model.traverse(o => { if (!b && o.isBone && o.name === n) b = o; }); return b; };
-      const rootQ = new THREE.Quaternion(); f.model.getWorldQuaternion(rootQ);
-      cast.aim(leg('LeftUpLeg'), leg('LeftLeg'), V(-0.22, -1, 0.42), rootQ);
-      cast.aim(leg('LeftLeg'), leg('LeftFoot'), V(0.05, -1, -0.12), rootQ);
-      cast.aim(leg('RightUpLeg'), leg('RightLeg'), V(-0.04, -1, 0.02), rootQ);
-      if (f.B.hips) f.B.hips.rotation.z += 0.07;
-      if (f.B.head) { f.B.head.rotateZ(-0.18); f.B.head.rotateY(0.25); }
-      if (mirror) f.holder.scale.x = -1;
-      const cam = new THREE.PerspectiveCamera(22, w / h, 0.01, 10);
-      cam.position.set(0, 0.06, 0.32); cam.lookAt(0, 0.057, 0);
-      r.render(scene, cam);
-      resolve(canvas);
-    }, undefined, () => resolve(null));
-  });
-}
