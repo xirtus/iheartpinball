@@ -208,9 +208,9 @@ const override = { pos: new THREE.Vector3(), target: new THREE.Vector3(), w: 0, 
 rig.override = override;
 
 // ---------- the cast: four adult beachgoers in swimwear watching the game (his skeleton actors) ----------
-// his skeleton actors stand where the swimwear cast now stands, facing down the table at the player
+// his skeleton actors stand where the swimwear cast now stands, turned toward the player and the ball
 const actorSpots = spots.filter(p => /^skeleton_(king|mage|crossbow|swordsman|grunt)$/.test(p.type))
-  .map(p => ({ x: p.x, y: p.y, h: p.h || 0, face: Math.PI + (p.x < 0 ? -0.5 : p.x > 0.05 ? 0.5 : 0), base: p.type === 'skeleton_king' ? 'wave' : 'idle' }));
+  .map(p => ({ x: p.x, y: p.y, h: p.h || 0, face: p.x < -0.05 ? 0.6 : p.x > 0.05 ? -0.6 : 0, base: p.type === 'skeleton_king' ? 'wave' : 'idle' }));
 for (const a of actorSpots) if (a.h > 0.004) root.add(pedestal(a.x, a.y, a.h, 0.03, M));
 const cast = new Cast(root, actorSpots, T);
 const ballWorld = new THREE.Vector3();
