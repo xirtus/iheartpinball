@@ -217,20 +217,27 @@ export function buildTable(table, M, extra = {}) {
     return { mat, k: 0 };
   });
   // ---- candles where his torches, candles and braziers stand ----
-  const flameSpots = (extra.spots || []).filter(s => /torch|candles|brazier/.test(s.type));
-  anim.candles = flameSpots.map(sp => {
-    const big = sp.type === 'brazier';
-    const base = Math.max(0, sp.h - 0.03);
-    if (base > 0.004) root.add(pedestal(sp.x, sp.y, base, big ? 0.012 : 0.008, M));
-    const g = new THREE.Group(); g.position.copy(T(sp.x, sp.y, base));
-    const wax = new THREE.Mesh(new THREE.CylinderGeometry(big ? 0.009 : 0.006, big ? 0.01 : 0.0065, 0.03, 14), new THREE.MeshPhysicalMaterial({ color: 0xfff0ea, roughness: 0.5, transmission: 0.2, thickness: 0.01 }));
-    wax.position.y = 0.015; g.add(wax);
+  // his skeleton actors' spots get clusters of tall pillar candles instead of figures
+  const flameSpots = (extra.spots || []).filter(s => /torch|candles|brazier|skeleton_(king|mage|crossbow|swordsman|grunt)$/.test(s.type));
+  const waxMat = new THREE.MeshPhysicalMaterial({ color: 0xfff0ea, roughness: 0.5, transmission: 0.2, thickness: 0.01 });
+  const candle = (parent, x, z, r, hgt, lightK = 1) => {
+    const wax = new THREE.Mesh(new THREE.CylinderGeometry(r, r * 1.05, hgt, 16), waxMat); wax.position.set(x, hgt / 2, z); wax.castShadow = true; parent.add(wax);
     const flameMat = new THREE.MeshBasicMaterial({ color: 0xffc070, transparent: true, opacity: 0.9, blending: THREE.AdditiveBlending, depthWrite: false });
-    const flame = new THREE.Mesh(new THREE.SphereGeometry(big ? 0.004 : 0.003, 10, 8), flameMat); flame.scale.set(1, 2.2, 1); flame.position.y = 0.036; g.add(flame);
-    const light = new THREE.PointLight(0xffb070, 0.02, 0.25, 2); light.position.y = 0.04; g.add(light);
-    root.add(g);
+    const flame = new THREE.Mesh(new THREE.SphereGeometry(Math.max(0.003, r * 0.4), 10, 8), flameMat); flame.scale.set(1, 2.2, 1); flame.position.set(x, hgt + 0.006, z); parent.add(flame);
+    const light = new THREE.PointLight(0xffb070, 0.02 * lightK, 0.25, 2); light.position.set(x, hgt + 0.01, z); parent.add(light);
     return { flame, light, k: 0 };
-  });
+  };
+  anim.candles = [];
+  for (const sp of flameSpots) {
+    const actor = sp.type.startsWith('skeleton'), big = sp.type === 'brazier';
+    const base = Math.max(0, sp.h - 0.03);
+    if (base > 0.004) root.add(pedestal(sp.x, sp.y, base, actor ? 0.03 : big ? 0.012 : 0.008, M));
+    const g = new THREE.Group(); g.position.copy(T(sp.x, sp.y, base)); root.add(g);
+    if (actor) {
+      // three pillars of different heights, lit, standing where his figures stood
+      anim.candles.push(candle(g, 0, 0, 0.0095, 0.07), candle(g, 0.016, 0.01, 0.008, 0.048, 0.5), candle(g, -0.014, 0.012, 0.0075, 0.034, 0.5));
+    } else anim.candles.push(candle(g, 0, 0, big ? 0.009 : 0.006, 0.03));
+  }
 
   // ---- apron below the drain, with the uterus plate ----
   const apronTex = new THREE.CanvasTexture(paintApron()); apronTex.colorSpace = THREE.SRGBColorSpace;
@@ -248,15 +255,28 @@ export function buildTable(table, M, extra = {}) {
   const leatherN = lw.load('assets/padded-leather-normal.png', undefined, undefined, dropMaps); leatherN.wrapS = leatherN.wrapT = THREE.RepeatWrapping; leatherN.repeat.set(1, 10);
   leatherMat = new THREE.MeshPhysicalMaterial({ map: leather, normalMap: leatherN, normalScale: new THREE.Vector2(0.6, 0.6), color: 0x6e2f3c, roughness: 0.7, sheen: 0.35, sheenColor: new THREE.Color(0xffc0b0), envMapIntensity: 0.4 });
   const len = BOARD.y1 - BOARD.y0 + 0.04, midY = (BOARD.y0 + BOARD.y1) / 2;
-  for (const x of [BOARD.x0 - 0.022, BOARD.x1 + 0.022]) {
-    const rail = new THREE.Mesh(new THREE.BoxGeometry(0.045, 0.05, len), [M.lacquer, M.lacquer, leatherMat, M.lacquer, M.lacquer, M.lacquer]);
-    rail.position.copy(T(x, midY, 0.01)); rail.castShadow = true; rail.receiveShadow = true; cab.add(rail);
+  // a slight hourglass: the cabinet sides flare out toward the head and the foot and come in
+  // at the waist. The playfield itself keeps his exact walls; the flare is in the deck around it.
+  const FLARE = 0.055, N = 40, ya = BOARD.y0 - 0.02, yb = BOARD.y1 + 0.02;
+  const flare = y => { const t = (y - midY) / (len / 2); return FLARE * Math.pow(Math.min(1, Math.abs(t)), 2.2); };
+  const ys = Array.from({ length: N + 1 }, (_, k) => ya + (yb - ya) * k / N);
+  const deckMat = new THREE.MeshPhysicalMaterial({ color: 0x3a0c1a, roughness: 0.5, sheen: 0.6, sheenColor: new THREE.Color(0xff9db4), clearcoat: 0.4 });
+  for (const side of [-1, 1]) {
+    const edge = side < 0 ? BOARD.x0 : BOARD.x1;
+    const inner = y => edge + side * flare(y), outer = y => inner(y) + side * 0.045;
+    const deck = [...ys.map(y => [edge, y]), ...ys.slice().reverse().map(y => [inner(y) + side * 0.002, y])];
+    const dm = extrude(deck, 0.002, [deckMat, M.roseGold], 0); dm.position.y = -0.004; cab.add(dm);
+    const rail = [...ys.map(y => [inner(y), y]), ...ys.slice().reverse().map(y => [outer(y), y])];
+    const rm = extrude(rail, 0.05, [M.lacquer, leatherMat], 0.004); rm.position.y = -0.015; cab.add(rm);
+    const trim = [...ys.map(y => [inner(y) - side * 0.002, y]), ...ys.slice().reverse().map(y => [inner(y) + side * 0.004, y])];
+    const tm = extrude(trim, 0.052, [M.roseGold, M.roseGold], 0.001); tm.position.y = -0.015; cab.add(tm);
   }
-  const body = new THREE.Mesh(new THREE.BoxGeometry(BOARD.x1 - BOARD.x0 + 0.09, 0.22, len), M.lacquer);
-  body.position.copy(T((BOARD.x0 + BOARD.x1) / 2, midY, -0.13)); body.receiveShadow = true; cab.add(body);
-  const front = new THREE.Mesh(new THREE.BoxGeometry(BOARD.x1 - BOARD.x0 + 0.09, 0.05, 0.03), [M.lacquer, M.lacquer, leatherMat, M.lacquer, M.lacquer, M.lacquer]);
+  const bodyPts = [...ys.map(y => [BOARD.x1 + flare(y) + 0.045, y]), ...ys.slice().reverse().map(y => [BOARD.x0 - flare(y) - 0.045, y])];
+  const body = extrude(bodyPts, 0.22, [M.lacquer, M.lacquer], 0.006); body.position.y = -0.24; body.receiveShadow = true; cab.add(body);
+  const wide = BOARD.x1 - BOARD.x0 + 0.09 + 2 * FLARE;
+  const front = new THREE.Mesh(new THREE.BoxGeometry(wide, 0.05, 0.03), [M.lacquer, M.lacquer, leatherMat, M.lacquer, M.lacquer, M.lacquer]);
   front.position.copy(T((BOARD.x0 + BOARD.x1) / 2, BOARD.y0 - 0.015, 0.01)); cab.add(front);
-  const head = new THREE.Mesh(new THREE.BoxGeometry(BOARD.x1 - BOARD.x0 + 0.09, 0.05, 0.03), M.lacquer);
+  const head = new THREE.Mesh(new THREE.BoxGeometry(wide, 0.05, 0.03), M.lacquer);
   head.position.copy(T((BOARD.x0 + BOARD.x1) / 2, BOARD.y1 + 0.015, 0.01)); cab.add(head);
   root.add(cab);
 

@@ -7,13 +7,13 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
 import { loadSim, EV, IN, S, BALL_R, MAX_BALLS } from './sim.js';
-import { buildTable, materials, T, pedestal } from './build.js';
+import { buildTable, materials, T } from './build.js';
 import { paintBackglass, lampLayout, setLamps, BOARD } from './art.js';
 import { Dmd, Storage, MINIS, JR } from './dmd.js';
 import { Sound } from './audio.js';
 import { CameraRig, VIEW_TILT, VIEW_ORDER } from './camera.js';
 import { Lamps, lampRules, Moods } from './fx.js';
-import { Cast, pinupPortrait } from './cast.js';
+import { Cast } from './cast.js';
 
 const $ = id => document.getElementById(id);
 const params = new URLSearchParams(location.search);
@@ -109,10 +109,6 @@ const bbW = 0.62, bbH = 0.66;
 const bbBox = new THREE.Mesh(new THREE.BoxGeometry(bbW, bbH, 0.14), M.lacquer); bbBox.position.set(0, bbH / 2, -0.07); bbBox.castShadow = true; backbox.add(bbBox);
 const bbFrame = new THREE.Mesh(new THREE.BoxGeometry(bbW + 0.02, bbH + 0.02, 0.01), M.roseGold); bbFrame.position.set(0, bbH / 2, 0); backbox.add(bbFrame);
 const transTex = new THREE.CanvasTexture(paintBackglass()); transTex.colorSpace = THREE.SRGBColorSpace;
-Promise.all([pinupPortrait('cast-freckled-bikini'), pinupPortrait('cast-swimmer-floral', { mirror: true })]).then(ps => {
-  if (!ps.some(Boolean)) return;
-  transTex.image = paintBackglass(1024, 720, ps); transTex.needsUpdate = true;
-});
 const translite = new THREE.Mesh(new THREE.PlaneGeometry(0.56, 0.394), new THREE.MeshBasicMaterial({ map: transTex, color: new THREE.Color(1.15, 1.1, 1.1) }));
 translite.position.set(0, bbH - 0.03 - 0.197, 0.0062); backbox.add(translite);
 const storage = new Storage();
@@ -215,8 +211,9 @@ rig.override = override;
 // his skeleton actors stand where the swimwear cast now stands, turned toward the player and the ball
 const actorSpots = spots.filter(p => /^skeleton_(king|mage|crossbow|swordsman|grunt)$/.test(p.type))
   .map(p => ({ x: p.x, y: p.y, h: p.h || 0, face: p.x < -0.05 ? 0.6 : p.x > 0.05 ? -0.6 : 0, base: p.type === 'skeleton_king' ? 'wave' : 'idle' }));
-for (const a of actorSpots) if (a.h > 0.004) root.add(pedestal(a.x, a.y, a.h, 0.03, M));
-const cast = new Cast(root, actorSpots, T);
+// Andreas found the figures weird, so candles stand at those spots now (see buildTable); the
+// cast stays wired but empty
+const cast = new Cast(root, [], T);
 const ballWorld = new THREE.Vector3();
 const one = () => [Math.floor(Math.random() * Math.max(1, actorSpots.length))];
 
