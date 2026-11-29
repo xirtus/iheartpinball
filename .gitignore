@@ -1,0 +1,5 @@
+sim/target/
+# from private game repos; fetch with scripts/fetch-local-assets.sh
+web/assets/dolphin.glb
+web/assets/padded-leather-*.png
+.DS_Store

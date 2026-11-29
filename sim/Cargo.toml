@@ -1,0 +1,18 @@
+[package]
+name = "lips-pinball-sim"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-only"
+description = "Physics and rules for SexOS Lips pinball. No dependencies, so the same core can run natively in SexOS later."
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[profile.release]
+opt-level = 3
+lto = true
+panic = "abort"
+codegen-units = 1
+strip = true
+
+[workspace]
