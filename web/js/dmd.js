@@ -431,8 +431,9 @@ export class Dmd {
       return p.palette || 'blush';
     }
     if (o.kind === 'spell') {
-      const lit = p.lit ?? 0, z = b.fit(WORD, 122, [12, 14, 18, 22]);
-      let x = Math.round(64 - b.bigWidth(z, WORD) / 2);
+      const lit = p.lit ?? 0, sum = z => [...WORD].reduce((w, c) => w + b.bigWidth(z, c), 0);
+      let z = 12; for (const k of [12, 14, 18, 22]) if (sum(k) <= 124) z = k;
+      let x = Math.round(64 - sum(z) / 2);
       for (let i = 0; i < WORD.length; i++) {
         const on = i < lit, v = i === p.flash ? (Math.floor(t * 12) % 2 ? 15 : 7) : on ? 15 : 3;
         x += b.big(z, WORD[i], x, 12, v, { align: 'l' });
