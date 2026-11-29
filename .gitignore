@@ -3,3 +3,4 @@ sim/target/
 web/assets/dolphin.glb
 web/assets/padded-leather-*.png
 .DS_Store
+web/assets/cast/

@@ -13,6 +13,7 @@ import { Dmd, Storage, MINIS, JR } from './dmd.js';
 import { Sound } from './audio.js';
 import { CameraRig, VIEW_TILT, VIEW_ORDER } from './camera.js';
 import { Lamps, lampRules, Moods } from './fx.js';
+import { Cast } from './cast.js';
 
 const $ = id => document.getElementById(id);
 const params = new URLSearchParams(location.search);
@@ -201,6 +202,16 @@ try { const saved = localStorage.getItem('kiss-view'); if (!startView && saved &
 const override = { pos: new THREE.Vector3(), target: new THREE.Vector3(), w: 0, rate: 0 };
 rig.override = override;
 
+// ---------- the cast: four adult beachgoers in swimwear watching the game (his skeleton actors) ----------
+const cast = new Cast(root, [
+  { x: -0.185, y: -0.105, h: 0.028, face: Math.PI },
+  { x: 0.215, y: -0.105, h: 0.028, face: Math.PI },
+  { x: -0.212, y: 1.035, face: 0.5 },
+  { x: 0.238, y: 1.005, face: -0.5 },
+], T);
+const ballWorld = new THREE.Vector3();
+const one = () => [Math.floor(Math.random() * 4)];
+
 // ---------- lamps ----------
 const lamps = new Lamps(lampLayout(), anim.lamps);
 const lampRule = lampRules(lamps);
@@ -270,7 +281,7 @@ function handle(e, st) {
   const live = st[S.MODE] === 1;
   switch (e.kind) {
     case EV.BUMPER: {
-      burst(e.x, e.y, 6, 0.7); rig.bumper(e.speed); anim.candles.forEach(c => { c.k = 1; });
+      burst(e.x, e.y, 6, 0.7); rig.bumper(e.speed); anim.candles.forEach(c => { c.k = 1; }); if (Math.random() < 0.25) cast.react('clap', 1.2, one());
       const r = lampRule.bumper(e.id);
       if (live) dmd.push('spell', { lit: r === 'word' ? 9 : r, flash: r === 'word' ? -1 : r - 1, duration: r === 'word' ? 2.4 : 1.1 }, 'spell');
       break;
@@ -280,29 +291,29 @@ function handle(e, st) {
     case EV.TARGET: rig.bumper(e.speed * 0.3); lampRule.target(e.id); burst(e.x, e.y, 5, 0.5); break;
     case EV.CHERRY: lampRule.cherry(); { const c = anim.cherries[e.id]; if (c) c.k = 1; } break;
     case EV.TARGET_RESET: lampRule.event('target_reset'); break;
-    case EV.GAME_START: dmd.setMode('game'); dmd.clearOverlays(); lampRule.reset(); storage.d.games++; storage.save(); break;
+    case EV.GAME_START: cast.react('wave', 2.5); dmd.setMode('game'); dmd.clearOverlays(); lampRule.reset(); storage.d.games++; storage.save(); break;
     case EV.LAUNCH: rig.launch(e.speed); slow.active = true; slow.secs = 0; lampRule.event('launch'); anim.candles.forEach(c => { c.k = 1; }); break;
     case EV.POST: lampRule.event(e.id === 1 ? 'post_up' : e.id === 0 ? 'post_off' : 'post_down'); break;
-    case EV.REBORN: dmd.card('reborn'); lampRule.event('reborn'); moods.flash('reborn', 3.5); break;
-    case EV.FLANK: dmd.card('outlane_save'); burst(e.x, e.y, 10); rig.launch(0.5); { const f = anim.flanks[e.id]; if (f) f.k = 1; } break;
+    case EV.REBORN: cast.react('cheer', 2); dmd.card('reborn'); lampRule.event('reborn'); moods.flash('reborn', 3.5); break;
+    case EV.FLANK: cast.react('clap', 1.5); dmd.card('outlane_save'); burst(e.x, e.y, 10); rig.launch(0.5); { const f = anim.flanks[e.id]; if (f) f.k = 1; } break;
     case EV.GUARD: dmd.card('guard'); lampRule.event('guard'); break;
-    case EV.BANK: dmd.card('bank', { subtitle: `BONUS X${e.speed | 0}` }); burst(e.id ? -0.13 : 0.19, e.id ? 0.72 : 0.46, 16); break;
+    case EV.BANK: cast.react('clap', 2); dmd.card('bank', { subtitle: `BONUS X${e.speed | 0}` }); burst(e.id ? -0.13 : 0.19, e.id ? 0.72 : 0.46, 16); break;
     case EV.SLING_MULT: dmd.card('slings', { subtitle: `HEARTBEAT X${e.id}` }); break;
     case EV.MULTIPLIER: dmd.push('bonus', { x: e.id }, 'bonus'); break;
     case EV.JACKPOT_LIT: lampRule.event('jackpot_lit', e.id); if (e.id) dmd.card('jackpot_lit'); break;
-    case EV.LOCK: lampRule.event('locks', e.id); burst(e.x, e.y, 18); if (e.speed < 0.5) dmd.card('lock', { subtitle: `DAEMON ${e.id} OF 3` }); break;
+    case EV.LOCK: cast.react('kiss', 3.2, one()); lampRule.event('locks', e.id); burst(e.x, e.y, 18); if (e.speed < 0.5) dmd.card('lock', { subtitle: `DAEMON ${e.id} OF 3` }); break;
     case EV.LOCK_TIMEOUT: lampRule.event('locks', e.id); break;
-    case EV.MULTIBALL: dmd.card('multiball'); burst(e.x, e.y, 60, 1.6); rig.addTrauma(0.4); rig.fovVel += 15; lampRule.event('locks', 0); break;
+    case EV.MULTIBALL: cast.setBase('dance'); dmd.card('multiball'); burst(e.x, e.y, 60, 1.6); rig.addTrauma(0.4); rig.fovVel += 15; lampRule.event('locks', 0); break;
     case EV.PORTAL:
       if (live) dmd.card('portal');
       if (st[S.PLAYING] <= 1) portalCam = { t: 0 };
       rig.bumper(7); burst(e.x, e.y, 20, 1.1);
       break;
-    case EV.PORTAL_EXIT: rig.launch(0.5); burst(e.x, e.y, 12); break;
+    case EV.PORTAL_EXIT: cast.react('wave', 2, one()); rig.launch(0.5); burst(e.x, e.y, 12); break;
     case EV.BOOST: if (e.id) dmd.card('portal_boost'); break;
-    case EV.JACKPOT: startJackpot(e.speed); burst(e.x, e.y, 50, 1.4); moods.flash('jackpot', 3); lampRule.event('jackpot'); break;
+    case EV.JACKPOT: cast.react('cheer', 5); startJackpot(e.speed); burst(e.x, e.y, 50, 1.4); moods.flash('jackpot', 3); lampRule.event('jackpot'); break;
     case EV.EXTRA_WINDOW: lampRule.event('extra_window', e.id); if (e.id) dmd.card('extra_window'); break;
-    case EV.EXTRA_BALL: dmd.card('extra_ball', { subtitle: EXTRA_SUB[e.id] || 'SHOOT AGAIN' }); lampRule.event('extra_ball'); moods.flash('extra', 3); break;
+    case EV.EXTRA_BALL: cast.react('cheer', 3); dmd.card('extra_ball', { subtitle: EXTRA_SUB[e.id] || 'SHOOT AGAIN' }); lampRule.event('extra_ball'); moods.flash('extra', 3); break;
     case EV.EXTRA_USED: dmd.card('extra_used'); lampRule.event('extra_used'); break;
     case EV.ORBIT: lampRule.event('orbit'); break;
     case EV.RAMP_DONE: lampRule.event('ramp'); break;
@@ -310,13 +321,15 @@ function handle(e, st) {
       { const z = anim.cupids[e.id]; if (z) z.k = 1; }
       if (live && st[S.PLAYING] <= 1 && st[S.PORTAL] === 0) { cupid.active = true; cupid.secs = 0; cupid.zone = e; dmd.card('cupid'); }
       break;
-    case EV.DRAIN: if (e.id && live) { dmd.card('drain'); rig.thud(); lampRule.event('drain'); } break;
+    case EV.DRAIN: if (e.id && live) { cast.react('despair', 2.6); dmd.card('drain'); rig.thud(); lampRule.event('drain'); } break;
     case EV.BONUS: dmd.card('bonus_end', { subtitle: `${fmt(e.speed / Math.max(1, e.id))} X ${e.id}` }); break;
+    case EV.MULTIBALL_END: cast.setBase('idle'); break;
     case EV.NUDGE: if (e.id === 0) rig.nudge(e.speed); break;
-    case EV.VALENTINE: dmd.card('valentine'); burst(0, 0.5, 60, 1.6); break;
+    case EV.VALENTINE: cast.react('dance', 10); dmd.card('valentine'); burst(0, 0.5, 60, 1.6); break;
     case EV.MINI_START: startMini(e.id); break;
     case EV.MINI_ABORT: if (mini) mini.abort(); endMini(true); break;
     case EV.GAME_OVER:
+      cast.setBase('idle'); cast.react('kiss', 4);
       dmd.clearOverlays(); dmd.setState({ score: sim.score() }); dmd.setMode('gameover');
       endMini(true); jackpotSeq = null; focus.target = 0; focus.dimTarget = 0; focus.timeScale = 1;
       break;
@@ -470,6 +483,8 @@ function frame() {
   dolphins.forEach(d => { d.holder.position.y = bbH + 0.13 + 0.008 * Math.sin(t * 1.6 + d.side); d.holder.rotation.z = d.side * (0.55 + 0.05 * Math.sin(t * 1.6)); });
   heartGlow.intensity = 0.5 + 0.3 * Math.sin(t * 1.3);
 
+  { const lb = leadBall(st); if (lb) tableGroup.localToWorld(ballWorld.copy(T(lb.x, lb.y, lb.z))); }
+  cast.update(dt, t, ballWorld);
   lamps.update(dt, t, st[S.MODE] !== 1);
   updatePetals(dt * Math.max(timeScale, 0.3));
 
@@ -518,6 +533,11 @@ function frame() {
   override.w = w;
   const waiting = st[S.MODE] === 1 && st[S.WAITING] > 0 && !mini;
   rig.update(dt, t, leadBall(st), waiting, slow.amount, st[S.PLUNGER]);
+  if (params.has('eye')) {
+    const e = params.get('eye').split(',').map(Number), a = params.get('at').split(',').map(Number);
+    camera.position.copy(tableGroup.localToWorld(T(...e))); camera.lookAt(tableGroup.localToWorld(T(...a)));
+    camera.fov = +(params.get('fov') || 35); camera.updateProjectionMatrix();
+  }
   moods.dim = focus.dim;
   moods.update(dt, t, { mode: st[S.MODE], valentine: st[S.VALENTINE], multiball: st[S.MULTIBALL] > 0, boost: st[S.BOOST], locked: st[S.LOCKED], lastBall: st[S.BALL] >= st[S.BALLS] && st[S.EXTRA] === 0 });
 
@@ -534,4 +554,4 @@ function frame() {
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
-window.__pinball = { sim, camera, scene, rig, dmd, startMini, startJackpot, handle: e => handle(e, sim.state), setInput: v => { input = v; } };
+window.__pinball = { sim, camera, scene, rig, dmd, cast, startMini, startJackpot, handle: e => handle(e, sim.state), setInput: v => { input = v; } };

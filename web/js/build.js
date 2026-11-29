@@ -289,7 +289,7 @@ export function buildTable(table, M, tex) {
     return { mat, k: 0 };
   });
   // ---- candles: little flames that flicker with the play (his braziers and torches) ----
-  anim.candles = [[-0.228, 1.04, 0], [0.262, 1.0, 0], [-0.19, -0.1, 0.028], [0.22, -0.1, 0.028]].map(([x, y, h]) => {
+  anim.candles = [[-0.23, 0.96, 0], [0.262, 0.92, 0], [-0.12, -0.1, 0.028], [0.155, -0.1, 0.028]].map(([x, y, h]) => {
     const g = new THREE.Group(); g.position.copy(T(x, y, h));
     const wax = new THREE.Mesh(new THREE.CylinderGeometry(0.006, 0.0065, 0.03, 14), new THREE.MeshPhysicalMaterial({ color: 0xfff0ea, roughness: 0.5, transmission: 0.2, thickness: 0.01 }));
     wax.position.y = 0.015; g.add(wax);

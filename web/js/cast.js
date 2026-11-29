@@ -1,0 +1,114 @@
+// The cast: adult beachgoers in swimwear (Meshy bodies from Suprasurfer) standing round
+// the table as little figures, in place of Graveyard Pinball's skeleton actors. Like his
+// actors they watch the ball and react to the play. The bodies come with no animation, so
+// the poses are made here by aiming each arm at a direction and swaying the spine.
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+
+const FILES = ['cast-freckled-bikini', 'cast-retro-beach', 'cast-swimmer-floral', 'cast-swimmer-black'];
+const HEIGHT = 0.11;
+const V = (x, y, z) => new THREE.Vector3(x, y, z).normalize();
+
+// Arm targets in the figure's own space: x to her left, y up, z forward. [upper arm, forearm] per side.
+const POSES = {
+  idle: t => ({ L: [V(0.22, -1, 0.05), V(0.12, -0.85, 0.45)], R: [V(-0.22, -1, 0.05), V(-0.12, -0.85, 0.45)], sway: 0.04, bounce: 0 }),
+  cheer: t => ({ L: [V(0.5, 0.9, 0.15), V(0.15, 1, 0.1 + 0.2 * Math.sin(t * 14))], R: [V(-0.5, 0.9, 0.15), V(-0.15, 1, 0.1 + 0.2 * Math.sin(t * 14 + 1))], sway: 0.06, bounce: 0.06 }),
+  wave: t => ({ L: [V(0.22, -1, 0.05), V(0.12, -0.85, 0.45)], R: [V(-0.75, 0.55, 0.2), V(-0.25 + 0.45 * Math.sin(t * 10), 1, 0.15)], sway: 0.05, bounce: 0 }),
+  kiss: t => {
+    const k = (t % 1.6) / 1.6, out = k > 0.55 ? (k - 0.55) / 0.45 : 0;
+    return { L: [V(0.22, -1, 0.05), V(0.12, -0.85, 0.45)], R: [V(-0.15 - 0.1 * out, -0.25 + 0.35 * out, 1), V(0.55 - 0.65 * out, 0.75 - 0.6 * out, 0.4 + 0.6 * out)], sway: 0.03, bounce: 0 };
+  },
+  dance: t => {
+    const s = Math.sin(t * 7);
+    return { L: [V(0.6, 0.4 + 0.6 * s, 0.2), V(0.2, 1, 0.2)], R: [V(-0.6, 0.4 - 0.6 * s, 0.2), V(-0.2, 1, 0.2)], sway: 0.18, bounce: 0.04 };
+  },
+  clap: t => {
+    const c = 0.25 + 0.2 * Math.sin(t * 16);
+    return { L: [V(0.25, -0.55, 0.8), V(-c, 0.15, 1)], R: [V(-0.25, -0.55, 0.8), V(c, 0.15, 1)], sway: 0.03, bounce: 0.02 };
+  },
+  despair: t => ({ L: [V(0.55, 0.55, 0.45), V(-0.5, 0.65, 0.2)], R: [V(-0.55, 0.55, 0.45), V(0.5, 0.65, 0.2)], sway: 0.02, bounce: 0, slump: 0.25 }),
+};
+
+export class Cast {
+  constructor(parent, spots, T) {
+    this.figures = [];
+    this.parent = parent;
+    this.T = T;
+    this.tmp = { q: new THREE.Quaternion(), q2: new THREE.Quaternion(), v: new THREE.Vector3(), v2: new THREE.Vector3(), d: new THREE.Vector3(), m: new THREE.Matrix4() };
+    const loader = new GLTFLoader();
+    spots.forEach((spot, i) => {
+      loader.load(`assets/cast/${FILES[i % FILES.length]}.glb`, g => this.add(g.scene, spot, i), undefined, () => {});
+    });
+  }
+
+  add(model, spot, i) {
+    const box = new THREE.Box3().setFromObject(model), size = box.getSize(new THREE.Vector3());
+    const k = HEIGHT / size.y;
+    const holder = new THREE.Group();
+    model.scale.multiplyScalar(k);
+    model.position.set(-(box.min.x + box.max.x) / 2 * k, -box.min.y * k, -(box.min.z + box.max.z) / 2 * k);
+    holder.add(model);
+    holder.position.copy(this.T(spot.x, spot.y, spot.h || 0));
+    holder.rotation.y = spot.face || 0;
+    model.traverse(o => { if (o.isMesh) { o.castShadow = true; o.frustumCulled = false; if (o.material) { o.material.envMapIntensity = 0.6; } } });
+    this.parent.add(holder);
+    const bone = n => { let b = null; model.traverse(o => { if (!b && o.isBone && o.name === n) b = o; }); return b; };
+    const B = { hips: bone('Hips'), spine: bone('Spine01') || bone('Spine'), chest: bone('Spine02'), head: bone('Head'), neck: bone('neck'),
+      lu: bone('LeftArm'), lf: bone('LeftForeArm'), lh: bone('LeftHand'), ru: bone('RightArm'), rf: bone('RightForeArm'), rh: bone('RightHand') };
+    const bind = new Map();
+    model.traverse(o => { if (o.isBone) bind.set(o, o.quaternion.clone()); });
+    const hipY = B.hips ? B.hips.position.y : 0;
+    this.figures.push({ holder, model, B, bind, hipY, pose: 'idle', poseUntil: 0, phase: i * 1.7, mix: null, base: spot.base || 'idle' });
+  }
+
+  /** React to the play like his actors: a pose for a few seconds, then back to watching. */
+  react(pose, secs = 2.5, who = null) {
+    const now = performance.now() / 1000;
+    this.figures.forEach((f, i) => {
+      if (who !== null && !who.includes(i)) return;
+      f.pose = pose; f.poseUntil = now + secs * (0.85 + 0.3 * Math.random());
+    });
+  }
+  setBase(pose) { for (const f of this.figures) f.base = pose; }
+
+  aim(bone, child, dirLocal, rootQ) {
+    if (!bone || !child) return;
+    const { q, q2, v, v2, d } = this.tmp;
+    bone.updateWorldMatrix(true, true);
+    bone.getWorldPosition(v); child.getWorldPosition(v2);
+    const cur = v2.sub(v).normalize();
+    d.copy(dirLocal).applyQuaternion(rootQ).normalize();
+    q.setFromUnitVectors(cur, d);
+    bone.getWorldQuaternion(q2);
+    q2.premultiply(q);
+    bone.parent.getWorldQuaternion(q);
+    bone.quaternion.copy(q.invert().multiply(q2));
+  }
+
+  update(dt, t, ballWorld) {
+    const now = performance.now() / 1000;
+    for (const f of this.figures) {
+      if (now > f.poseUntil) f.pose = f.base;
+      const p = POSES[f.pose](t + f.phase);
+      for (const [b, q] of f.bind) b.quaternion.copy(q);
+      const B = f.B, sway = Math.sin(t * 1.3 + f.phase);
+      if (B.hips) { B.hips.rotation.z += sway * p.sway * 0.5; B.hips.position.y = f.hipY * (1 + Math.abs(Math.sin(t * 7 + f.phase)) * p.bounce); }
+      if (B.spine) B.spine.rotation.z -= sway * p.sway * 0.4;
+      if (B.chest) B.chest.rotation.x += (p.slump || 0) + 0.02 * Math.sin(t * 2.1 + f.phase);
+      const rootQ = new THREE.Quaternion();
+      f.model.getWorldQuaternion(rootQ);
+      // the model is scaled, not rotated, inside its holder; figure space = holder space
+      this.aim(B.lu, B.lf, p.L[0], rootQ); this.aim(B.lf, B.lh, p.L[1], rootQ);
+      this.aim(B.ru, B.rf, p.R[0], rootQ); this.aim(B.rf, B.rh, p.R[1], rootQ);
+      // eyes on the ball, a little (his head tracking)
+      if (B.head && ballWorld) {
+        const hp = new THREE.Vector3(); B.head.getWorldPosition(hp);
+        const to = ballWorld.clone().sub(hp); to.applyQuaternion(rootQ.clone().invert());
+        const yaw = THREE.MathUtils.clamp(Math.atan2(to.x, to.z), -0.9, 0.9), pitch = THREE.MathUtils.clamp(-Math.atan2(to.y, Math.hypot(to.x, to.z)), -0.5, 0.5);
+        f.look = f.look || { yaw: 0, pitch: 0 };
+        f.look.yaw += (yaw - f.look.yaw) * Math.min(1, dt * 5); f.look.pitch += (pitch - f.look.pitch) * Math.min(1, dt * 5);
+        B.head.rotateY(f.look.yaw * 0.7); B.head.rotateX(f.look.pitch * 0.6);
+      }
+    }
+  }
+}
