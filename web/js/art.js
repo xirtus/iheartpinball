@@ -249,7 +249,7 @@ export function insertPath(g, p, S) {
 }
 
 /** The backglass picture above the display. */
-export function paintBackglass(w = 1024, h = 720) {
+export function paintBackglass(w = 1024, h = 720, pinups = []) {
   const c = document.createElement('canvas'); c.width = w; c.height = h;
   const g = c.getContext('2d');
   let bg = g.createRadialGradient(w / 2, h * 0.45, 20, w / 2, h * 0.45, w * 0.75);
@@ -275,7 +275,14 @@ export function paintBackglass(w = 1024, h = 720) {
     g.fillStyle = ray; g.beginPath(); g.moveTo(0, 0); g.lineTo(w * 0.6, -18); g.lineTo(w * 0.6, 18); g.closePath(); g.fill();
   }
   g.restore();
-  drawLips(g, w / 2, h * 0.42, w * 0.52, roseGrad(g, w * 0.24, w * 0.76), { glow: 'rgba(255,140,110,0.9)', blur: 60, stroke: 'rgba(255,230,215,0.6)', lineWidth: 1.4 });
+  // pin-up girls either side of the lips, like the painted ladies on an old backglass
+  pinups.forEach((p, i) => {
+    if (!p) return;
+    const ph = h * 0.9, pw = ph * p.width / p.height, x = i ? w * 0.84 - pw / 2 : w * 0.16 - pw / 2;
+    g.save(); g.shadowColor = 'rgba(255,120,150,0.55)'; g.shadowBlur = 30; g.drawImage(p, x, h * 0.06, pw, ph); g.restore();
+  });
+  const lipsW = pinups.some(Boolean) ? 0.42 : 0.52;
+  drawLips(g, w / 2, h * 0.42, w * lipsW, roseGrad(g, w * 0.24, w * 0.76), { glow: 'rgba(255,140,110,0.9)', blur: 60, stroke: 'rgba(255,230,215,0.6)', lineWidth: 1.4 });
   g.fillStyle = '#ffe0d0'; g.textAlign = 'center'; g.textBaseline = 'middle';
   g.shadowColor = 'rgba(255,150,120,0.8)'; g.shadowBlur = 24;
   g.font = `200 ${h * 0.14}px "Avenir Next", "Futura", sans-serif`;

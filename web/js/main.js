@@ -13,7 +13,7 @@ import { Dmd, Storage, MINIS, JR } from './dmd.js';
 import { Sound } from './audio.js';
 import { CameraRig, VIEW_TILT, VIEW_ORDER } from './camera.js';
 import { Lamps, lampRules, Moods } from './fx.js';
-import { Cast } from './cast.js';
+import { Cast, pinupPortrait } from './cast.js';
 
 const $ = id => document.getElementById(id);
 const params = new URLSearchParams(location.search);
@@ -109,6 +109,10 @@ const bbW = 0.62, bbH = 0.66;
 const bbBox = new THREE.Mesh(new THREE.BoxGeometry(bbW, bbH, 0.14), M.lacquer); bbBox.position.set(0, bbH / 2, -0.07); bbBox.castShadow = true; backbox.add(bbBox);
 const bbFrame = new THREE.Mesh(new THREE.BoxGeometry(bbW + 0.02, bbH + 0.02, 0.01), M.roseGold); bbFrame.position.set(0, bbH / 2, 0); backbox.add(bbFrame);
 const transTex = new THREE.CanvasTexture(paintBackglass()); transTex.colorSpace = THREE.SRGBColorSpace;
+Promise.all([pinupPortrait('cast-freckled-bikini'), pinupPortrait('cast-swimmer-floral', { mirror: true })]).then(ps => {
+  if (!ps.some(Boolean)) return;
+  transTex.image = paintBackglass(1024, 720, ps); transTex.needsUpdate = true;
+});
 const translite = new THREE.Mesh(new THREE.PlaneGeometry(0.56, 0.394), new THREE.MeshBasicMaterial({ map: transTex, color: new THREE.Color(1.15, 1.1, 1.1) }));
 translite.position.set(0, bbH - 0.03 - 0.197, 0.0062); backbox.add(translite);
 const storage = new Storage();
