@@ -44,6 +44,7 @@ export class CameraRig {
     this.trauma = 0; this.fov = 0; this.fovVel = 0; this.charge = 0; this.slow = 0;
     this.launching = false; this.shotAt = null; this.launchSince = null; this.wasWaiting = false;
     this.first = true;
+    this.override = null;
   }
 
   /** His world point -> our world point. */
@@ -120,15 +121,20 @@ export class CameraRig {
       default:
         this.his(v.pos, this.wantPos); this.his(v.target, this.wantTarget);
     }
+    // other moments (the portal, cupid, the display during a mini game, the intro) can pull the view
+    if (this.override && this.override.w > 0) {
+      const w = this.override.w;
+      this.wantPos.lerp(this.override.pos, w); this.wantTarget.lerp(this.override.target, w);
+    }
     // dolly back until the stated width of table fits across the screen
-    const fit = viewId === 'launch' ? 0 : v.fitWidth;
+    const fit = viewId === 'launch' || (this.override && this.override.w > 0.5) ? 0 : v.fitWidth;
     if (fit) {
       const dist = this.wantPos.distanceTo(this.wantTarget);
       const half = Math.tan(BASE_FOV * Math.PI / 360) * this.camera.aspect;
       const f = Math.max(1, (fit / K) / (2 * Math.max(dist, 0.001) * half));
       if (f > 1) this.wantPos.sub(this.wantTarget).multiplyScalar(f).add(this.wantTarget);
     }
-    const rate = (v.rate ?? 4) * (viewId === 'launch' ? 1.5 : 1);
+    const rate = this.override && this.override.rate ? this.override.rate : (v.rate ?? 4) * (viewId === 'launch' ? 1.5 : 1);
     const r = this.first ? 1 : 1 - Math.exp(-rate * (0.35 + 0.65 * smooth(clamp(this.since / 0.9, 0, 1))) * dt);
     this.first = false;
     this.pos.lerp(this.wantPos, r); this.target.lerp(this.wantTarget, r);

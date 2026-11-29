@@ -130,19 +130,21 @@ export function buildTable(table, M, tex) {
     anim.flippers.push(piv);
   }
 
-  // ---- drop targets ----
-  const targets = table.segs.filter(s => s.kind === K.TARGET);
+  // ---- drop targets: two banks of three; the middle of the lower bank is the guard ----
+  const targets = table.segs.filter(s => s.kind === K.TARGET).sort((a, b) => a.id - b.id);
   for (const s of targets) {
-    const faceTex = new THREE.CanvasTexture(paintTargetFace('ROSE'[s.id])); faceTex.colorSpace = THREE.SRGBColorSpace;
-    const len = Math.hypot(s.bx - s.ax, s.by - s.ay);
+    const faceTex = new THREE.CanvasTexture(paintTargetFace(s.id === 1 ? 'guard' : 'heart')); faceTex.colorSpace = THREE.SRGBColorSpace;
+    const len = Math.hypot(s.bx - s.ax, s.by - s.ay), th = Math.atan2(s.by - s.ay, s.bx - s.ax);
     const face = new THREE.MeshPhysicalMaterial({ map: faceTex, roughness: 0.3, clearcoat: 1 });
-    const mats = [M.roseGoldDark, face, M.roseGoldDark, M.roseGoldDark, M.roseGoldDark, M.roseGoldDark];
-    const box = new THREE.Mesh(new THREE.BoxGeometry(0.007, 0.03, len), mats);
-    // face material index 1 is the -x side
-    const grp = new THREE.Group(); grp.position.copy(T(s.ax, (s.ay + s.by) / 2, 0.015)); grp.add(box);
-    box.castShadow = true;
+    // +z of the box points to the right of the segment; put the face on the side the ball comes from
+    const nz = [Math.sin(th), -Math.cos(th)], mx = (s.ax + s.bx) / 2, my = (s.ay + s.by) / 2;
+    const towardCentre = nz[0] * (0 - mx) + nz[1] * (0.45 - my) > 0;
+    const mats = [M.roseGoldDark, M.roseGoldDark, M.roseGoldDark, M.roseGoldDark, towardCentre ? face : M.roseGoldDark, towardCentre ? M.roseGoldDark : face];
+    const box = new THREE.Mesh(new THREE.BoxGeometry(len, 0.03, 0.007), mats);
+    box.rotation.y = th; box.castShadow = true;
+    const grp = new THREE.Group(); grp.position.copy(T(mx, my, 0.015)); grp.add(box);
     root.add(grp);
-    anim.targets.push({ grp, down: 0 });
+    anim.targets[s.id] = { grp, down: 0 };
   }
 
   // ---- the wire ramp ----
@@ -220,15 +222,83 @@ export function buildTable(table, M, tex) {
     anim.lamps[p.id] = { mat, level: 0 };
   }
 
-  // ---- the kissing lips around the saucer ----
+  // ---- the lips scoop (DAEMON): balls are kept here for multiball ----
   const lips = makeLips(M);
-  lips.group.position.copy(T(table.saucer.x, table.saucer.y, 0));
-  lips.group.rotation.y = 0.35;
+  lips.group.position.copy(T(table.saucer.x, table.saucer.y - 0.004, 0));
+  lips.group.scale.setScalar(0.8);
   root.add(lips.group);
   anim.upperLip = lips.upperPivot;
   anim.lipsMat = lips.mat;
   const kiss = new THREE.PointLight(0xff5c7a, 0.0, 0.3, 2); kiss.position.copy(T(table.saucer.x, table.saucer.y, 0.04)); root.add(kiss);
   anim.kissLight = kiss;
+
+  // ---- the Cupid post: rises between the flippers to save the ball ----
+  {
+    const g = new THREE.Group(); g.position.copy(T(table.post.x, table.post.y, 0));
+    const stem = new THREE.Mesh(new THREE.CylinderGeometry(table.post.r, table.post.r * 1.15, 0.028, 20), M.roseGold); stem.position.y = 0.014; g.add(stem);
+    const capMat = new THREE.MeshStandardMaterial({ color: 0x5a1020, emissive: 0xff4f7a, emissiveIntensity: 2 });
+    const cap = new THREE.Mesh(new THREE.TorusGeometry(table.post.r * 0.8, table.post.r * 0.24, 10, 24), capMat); cap.rotation.x = Math.PI / 2; cap.position.y = 0.028; g.add(cap);
+    const piv = new THREE.Group(); piv.add(g); root.add(piv);
+    anim.post = { group: g, capMat };
+  }
+  // ---- lipstick flank posts at both outlanes ----
+  anim.flanks = table.flanks.map(f => {
+    const g = new THREE.Group(); g.position.copy(T(f.x, f.y, 0));
+    const tube = new THREE.Mesh(new THREE.CylinderGeometry(f.r * 1.05, f.r * 1.1, 0.02, 20), M.roseGold); tube.position.y = 0.01; g.add(tube);
+    const bulletMat = new THREE.MeshPhysicalMaterial({ color: 0xc8143c, roughness: 0.3, clearcoat: 1, emissive: 0xff2050, emissiveIntensity: 0.4 });
+    const bullet = new THREE.Mesh(new THREE.CylinderGeometry(f.r * 0.55, f.r * 0.85, 0.012, 16), bulletMat);
+    bullet.position.y = 0.026; bullet.rotation.z = 0.0; g.add(bullet);
+    const tip = new THREE.Mesh(new THREE.SphereGeometry(f.r * 0.55, 12, 8, 0, Math.PI * 2, 0, Math.PI / 2), bulletMat); tip.position.y = 0.032; tip.scale.set(1, 1.6, 1); g.add(tip);
+    g.traverse(o => { if (o.isMesh) o.castShadow = true; });
+    root.add(g);
+    return { group: g, mat: bulletMat };
+  });
+  // ---- cherries (his pots): little standup targets ----
+  anim.cherries = table.cherries.map(c => {
+    const g = new THREE.Group(); g.position.copy(T(c.x, c.y, 0));
+    const mat = new THREE.MeshPhysicalMaterial({ color: 0xa30d2a, roughness: 0.15, clearcoat: 1, emissive: 0xff1040, emissiveIntensity: 0.15 });
+    for (const dx of [-0.0035, 0.0035]) { const b = new THREE.Mesh(new THREE.SphereGeometry(c.r * 0.62, 16, 12), mat); b.position.set(dx, c.r * 0.62, 0); b.castShadow = true; g.add(b); }
+    const stem = new THREE.Mesh(new THREE.TorusGeometry(0.006, 0.0007, 6, 16, Math.PI * 0.8), new THREE.MeshStandardMaterial({ color: 0x3f7a2a, roughness: 0.6 }));
+    stem.position.set(0, c.r * 1.25, 0); stem.rotation.z = Math.PI * 0.1; g.add(stem);
+    root.add(g);
+    return { group: g, mat, k: 0 };
+  });
+  // ---- the rose portal (ROOT SHELL) ----
+  {
+    const P = table.portal;
+    const g = new THREE.Group(); g.position.copy(T(P.x, P.y, 0.001));
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(1, 0.08, 12, 48), M.roseGold);
+    ring.rotation.x = Math.PI / 2; ring.scale.set(P.rx, P.ry, 0.05); ring.position.y = 0.003; g.add(ring);
+    const swirlMat = new THREE.MeshBasicMaterial({ color: 0xff6f8f, transparent: true, opacity: 0.5, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide });
+    const swirl = new THREE.Group();
+    for (let i = 0; i < 6; i++) {
+      const petal = new THREE.Mesh(new THREE.CircleGeometry(1, 20, 0, Math.PI * 0.55), swirlMat);
+      petal.rotation.x = -Math.PI / 2; petal.rotation.z = i / 6 * Math.PI * 2; petal.scale.set(P.rx * 0.85, P.ry * 0.85, 1); petal.position.y = 0.0015 + i * 0.0002;
+      swirl.add(petal);
+    }
+    g.add(swirl);
+    const light = new THREE.PointLight(0xff5c8a, 0, 0.3, 2); light.position.y = 0.03; g.add(light);
+    root.add(g);
+    anim.portal = { group: g, swirl, swirlMat, light };
+  }
+  // ---- cupid markers over the two slow-motion zones ----
+  anim.cupids = table.cupids.map(z => {
+    const mat = new THREE.MeshBasicMaterial({ color: 0xffa0c0, transparent: true, opacity: 0.0, blending: THREE.AdditiveBlending, depthWrite: false });
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(z.x1 - z.x0, z.y1 - z.y0), mat);
+    m.rotation.x = -Math.PI / 2; m.position.copy(T((z.x0 + z.x1) / 2, (z.y0 + z.y1) / 2, 0.0012)); root.add(m);
+    return { mat, k: 0 };
+  });
+  // ---- candles: little flames that flicker with the play (his braziers and torches) ----
+  anim.candles = [[-0.228, 1.04, 0], [0.262, 1.0, 0], [-0.19, -0.1, 0.028], [0.22, -0.1, 0.028]].map(([x, y, h]) => {
+    const g = new THREE.Group(); g.position.copy(T(x, y, h));
+    const wax = new THREE.Mesh(new THREE.CylinderGeometry(0.006, 0.0065, 0.03, 14), new THREE.MeshPhysicalMaterial({ color: 0xfff0ea, roughness: 0.5, transmission: 0.2, thickness: 0.01 }));
+    wax.position.y = 0.015; g.add(wax);
+    const flameMat = new THREE.MeshBasicMaterial({ color: 0xffc070, transparent: true, opacity: 0.9, blending: THREE.AdditiveBlending, depthWrite: false });
+    const flame = new THREE.Mesh(new THREE.SphereGeometry(0.003, 10, 8), flameMat); flame.scale.set(1, 2.2, 1); flame.position.y = 0.036; g.add(flame);
+    const light = new THREE.PointLight(0xffb070, 0.02, 0.25, 2); light.position.y = 0.04; g.add(light);
+    root.add(g);
+    return { flame, light, k: 0 };
+  });
 
   // ---- apron ----
   const apronTex = new THREE.CanvasTexture(paintApron()); apronTex.colorSpace = THREE.SRGBColorSpace;

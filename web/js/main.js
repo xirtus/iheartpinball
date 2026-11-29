@@ -6,18 +6,19 @@ import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
-import { loadSim, EV, IN, BALL_R, MAX_BALLS } from './sim.js';
+import { loadSim, EV, IN, S, BALL_R, MAX_BALLS } from './sim.js';
 import { buildTable, materials, T } from './build.js';
-import { paintBackglass, BOARD } from './art.js';
-import { Dmd } from './dmd.js';
+import { paintBackglass, lampLayout, BOARD } from './art.js';
+import { Dmd, Storage, MINIS, JR } from './dmd.js';
 import { Sound } from './audio.js';
 import { CameraRig, VIEW_TILT, VIEW_ORDER } from './camera.js';
+import { Lamps, lampRules, Moods } from './fx.js';
 
-// The playfield is drawn at the same steep viewing tilt as Graveyard Pinball; the ball's
-// physics uses a real 6.5 degree table regardless.
-const SLOPE = VIEW_TILT;
 const $ = id => document.getElementById(id);
 const params = new URLSearchParams(location.search);
+const fmt = n => Math.round(n).toLocaleString('en-US');
+const smooth = x => x * x * (3 - 2 * x);
+const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
 
 // ---------- renderer and scene ----------
 const canvas = $('view');
@@ -58,54 +59,40 @@ scene.environment = pmrem.fromScene(makeEnv(), 0.02).texture;
 scene.environmentIntensity = 1.15;
 
 const camera = new THREE.PerspectiveCamera(70, innerWidth / innerHeight, 0.01, 20);
-
-const hemi = new THREE.HemisphereLight(0xffd6c8, 0x2a0a14, 0.55); scene.add(hemi);
+scene.add(new THREE.HemisphereLight(0xffd6c8, 0x2a0a14, 0.55));
 const key = new THREE.DirectionalLight(0xffe6dc, 1.25);
 key.castShadow = true;
 key.shadow.mapSize.set(2048, 2048);
 key.shadow.camera.left = -0.45; key.shadow.camera.right = 0.45; key.shadow.camera.top = 0.75; key.shadow.camera.bottom = -0.75;
 key.shadow.camera.near = 0.1; key.shadow.camera.far = 4;
-key.shadow.bias = -0.0004; key.shadow.normalBias = 0.002; key.shadow.radius = 4;
+key.shadow.bias = -0.0004; key.shadow.normalBias = 0.002;
 scene.add(key, key.target);
-const rim = new THREE.SpotLight(0xff6f8f, 0, 4, 0.6, 0.6, 1.5); scene.add(rim, rim.target);
 
-// ---------- floor ----------
 const floor = new THREE.Mesh(new THREE.CircleGeometry(6, 48), new THREE.MeshStandardMaterial({ color: 0x150609, roughness: 0.6, metalness: 0.2 }));
 floor.rotation.x = -Math.PI / 2; floor.receiveShadow = true; scene.add(floor);
-const glow = new THREE.Mesh(new THREE.CircleGeometry(1.4, 48), new THREE.MeshBasicMaterial({ color: 0xff7a8c, transparent: true, opacity: 0.04, depthWrite: false }));
-glow.rotation.x = -Math.PI / 2; glow.position.y = 0.002; scene.add(glow);
 
 // ---------- boot ----------
 const sim = await loadSim();
 const M = materials();
 const tableGroup = new THREE.Group();
 tableGroup.position.set(0, 0.88, 0.45);
-tableGroup.rotation.x = SLOPE;
+// drawn at Graveyard Pinball's steeper viewing tilt; the ball's physics uses a real 6.5 degree table
+tableGroup.rotation.x = VIEW_TILT;
 scene.add(tableGroup);
 const { root, anim } = buildTable(sim.table, M);
 tableGroup.add(root);
 tableGroup.updateMatrixWorld(true);
 
-// legs under the cabinet
 for (const [x, y] of [[BOARD.x0 - 0.02, BOARD.y0 + 0.03], [BOARD.x1 + 0.02, BOARD.y0 + 0.03], [BOARD.x0 - 0.02, BOARD.y1 - 0.05], [BOARD.x1 + 0.02, BOARD.y1 - 0.05]]) {
   const top = tableGroup.localToWorld(T(x, y, -0.24));
   const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.014, top.y, 12), M.roseGoldDark);
   leg.position.set(top.x, top.y / 2, top.z); leg.castShadow = true; scene.add(leg);
 }
-
-// key light from above the player's right shoulder, rim light from behind the backbox
 key.position.copy(tableGroup.localToWorld(T(-0.7, 0.75, 1.3)));
 key.target.position.copy(tableGroup.localToWorld(T(0, 0.5, 0)));
-rim.position.copy(tableGroup.localToWorld(T(0, 1.6, 0.8)));
-rim.target.position.copy(tableGroup.localToWorld(T(0, 0.3, 0)));
-
-// playfield GI: warm bulbs along both sides and a wash from under the backbox
 for (const [x, y] of [[-0.25, 0.45], [-0.25, 0.75], [0.25, 0.5], [0.25, 0.8], [0.0175, 1.05]]) {
   const l = new THREE.PointLight(0xffc9b5, 0.035, 0.4, 2); l.position.copy(tableGroup.localToWorld(T(x, y, 0.07))); scene.add(l);
 }
-const wash = new THREE.SpotLight(0xffe0d2, 0, 2.2, 0.75, 0.9, 1.2);
-wash.position.copy(tableGroup.localToWorld(T(0.0175, 1.15, 0.32))); wash.target.position.copy(tableGroup.localToWorld(T(0.0175, 0.3, 0)));
-scene.add(wash, wash.target);
 
 // ---------- backbox ----------
 const head = tableGroup.localToWorld(T(0.0175, BOARD.y1 + 0.01, -0.02));
@@ -113,22 +100,22 @@ const backbox = new THREE.Group();
 backbox.position.set(head.x, head.y, head.z - 0.04);
 scene.add(backbox);
 const bbW = 0.62, bbH = 0.66;
-const box = new THREE.Mesh(new THREE.BoxGeometry(bbW, bbH, 0.14), M.lacquer); box.position.set(0, bbH / 2, -0.07); box.castShadow = true; backbox.add(box);
+const bbBox = new THREE.Mesh(new THREE.BoxGeometry(bbW, bbH, 0.14), M.lacquer); bbBox.position.set(0, bbH / 2, -0.07); bbBox.castShadow = true; backbox.add(bbBox);
 const bbFrame = new THREE.Mesh(new THREE.BoxGeometry(bbW + 0.02, bbH + 0.02, 0.01), M.roseGold); bbFrame.position.set(0, bbH / 2, 0); backbox.add(bbFrame);
 const transTex = new THREE.CanvasTexture(paintBackglass()); transTex.colorSpace = THREE.SRGBColorSpace;
 const translite = new THREE.Mesh(new THREE.PlaneGeometry(0.56, 0.394), new THREE.MeshBasicMaterial({ map: transTex, color: new THREE.Color(1.15, 1.1, 1.1) }));
 translite.position.set(0, bbH - 0.03 - 0.197, 0.0062); backbox.add(translite);
-const dmd = new Dmd(8);
+const storage = new Storage();
+const dmd = new Dmd(8, storage);
+dmd.touch = matchMedia('(pointer: coarse)').matches;
 const dmdTex = new THREE.CanvasTexture(dmd.canvas); dmdTex.colorSpace = THREE.SRGBColorSpace; dmdTex.anisotropy = 4;
 const dmdMesh = new THREE.Mesh(new THREE.PlaneGeometry(0.46, 0.115), new THREE.MeshBasicMaterial({ map: dmdTex, color: new THREE.Color(1.5, 1.4, 1.4) }));
 dmdMesh.position.set(0, 0.11, 0.0062); backbox.add(dmdMesh);
 const dmdBezel = new THREE.Mesh(new THREE.BoxGeometry(0.49, 0.14, 0.004), M.roseGoldDark); dmdBezel.position.set(0, 0.11, 0.003); backbox.add(dmdBezel);
-// backbox speakers: two rose-gold grilles
 for (const sx of [-0.24, 0.24]) { const sp = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, 0.004, 24), M.roseGoldDark); sp.rotation.x = Math.PI / 2; sp.position.set(sx, 0.11, 0.006); backbox.add(sp); }
 
-// ---------- topper: two dolphins tracing a heart ----------
+// ---------- topper: two dolphins nose to nose (from Narayana; fetched locally, optional) ----------
 const dolphins = [];
-const heartCentre = new THREE.Vector3(0, bbH + 0.12, 0.02);
 let mixer = null;
 new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).load('assets/dolphin.glb', gltf => {
   mixer = new THREE.AnimationMixer(backbox);
@@ -136,25 +123,20 @@ new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).load('assets/dolphin.glb', gl
   const bb = new THREE.Box3().setFromObject(src), size = bb.getSize(new THREE.Vector3()), centre = bb.getCenter(new THREE.Vector3());
   const longest = Math.max(size.x, size.y, size.z), k = 0.2 / longest;
   const clip = THREE.AnimationClip.findByName(gltf.animations, 'Dolphin_Swim') || gltf.animations[0];
-  // Two dolphins nose to nose on top of the backbox, their arched bodies drawing a heart.
   for (const side of [-1, 1]) {
     const d = SkeletonUtils.clone(src);
     d.scale.setScalar(k); d.position.copy(centre).multiplyScalar(-k);
     d.traverse(o => { if (o.isMesh) { o.castShadow = true; o.frustumCulled = false; } });
     const inner = new THREE.Group(); inner.add(d);
-    // long axis onto +x, head first (DOLPHIN_HEAD flips it if the model faces the other way)
-    if (size.z === longest) inner.rotation.y = -Math.PI / 2 * DOLPHIN_HEAD; else if (size.y === longest) inner.rotation.z = Math.PI / 2 * DOLPHIN_HEAD; else if (DOLPHIN_HEAD < 0) inner.rotation.y = Math.PI;
+    if (size.z === longest) inner.rotation.y = -Math.PI / 2; else if (size.y === longest) inner.rotation.z = Math.PI / 2;
     const holder = new THREE.Group(); holder.add(inner);
-    holder.position.set(-side * 0.105, bbH + 0.13, 0.0);
-    holder.scale.x = side; // mirror the right one
-    holder.rotation.z = side * 0.55;
+    holder.position.set(-side * 0.105, bbH + 0.13, 0.0); holder.scale.x = side; holder.rotation.z = side * 0.55;
     backbox.add(holder);
     const act = mixer.clipAction(clip, d); act.play(); act.time = side > 0 ? 0.5 : 0;
     dolphins.push({ holder, side });
   }
 }, undefined, () => {});
-const DOLPHIN_HEAD = +(params.get('dh') || 1);
-const heartGlow = new THREE.PointLight(0xff6f8f, 0.6, 0.8, 2); heartGlow.position.copy(heartCentre); backbox.add(heartGlow);
+const heartGlow = new THREE.PointLight(0xff6f8f, 0.6, 0.8, 2); heartGlow.position.set(0, bbH + 0.12, 0.02); backbox.add(heartGlow);
 
 // ---------- balls ----------
 const ballGeo = new THREE.SphereGeometry(BALL_R, 40, 28);
@@ -165,7 +147,7 @@ for (let i = 0; i < MAX_BALLS; i++) {
   const sh = new THREE.Mesh(new THREE.PlaneGeometry(BALL_R * 3.2, BALL_R * 3.2), new THREE.MeshBasicMaterial({ map: shadowTex, transparent: true, depthWrite: false }));
   sh.rotation.x = -Math.PI / 2; sh.visible = false;
   root.add(mesh, sh);
-  balls.push({ mesh, sh, q: new THREE.Quaternion() });
+  balls.push({ mesh, sh });
 }
 
 // ---------- rose petal bursts ----------
@@ -205,241 +187,351 @@ function updatePetals(dt) {
 // ---------- post ----------
 const composer = new EffectComposer(renderer, new THREE.WebGLRenderTarget(innerWidth, innerHeight, { type: THREE.HalfFloatType, samples: 4 }));
 composer.addPass(new RenderPass(scene, camera));
-const bloom = new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), 0.32, 0.35, 1.0);
-composer.addPass(bloom);
+composer.addPass(new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), 0.32, 0.35, 1.0));
+const moods = new Moods();
+composer.addPass(moods.pass);
 composer.addPass(new OutputPass());
-function resize() {
-  renderer.setSize(innerWidth, innerHeight); composer.setSize(innerWidth, innerHeight);
-  camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix();
-}
-addEventListener('resize', resize);
+addEventListener('resize', () => { renderer.setSize(innerWidth, innerHeight); composer.setSize(innerWidth, innerHeight); camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); });
 
 // ---------- cameras ----------
 const rig = new CameraRig(camera, tableGroup, T);
 const startView = params.get('view');
 if (startView && VIEW_ORDER.includes(startView)) rig.setMode(startView);
 try { const saved = localStorage.getItem('kiss-view'); if (!startView && saved && VIEW_ORDER.includes(saved)) rig.setMode(saved); } catch {}
-// slow motion, as on his launch: the world eases down to 13% speed while the ball rides the lane
+const override = { pos: new THREE.Vector3(), target: new THREE.Vector3(), w: 0, rate: 0 };
+rig.override = override;
+
+// ---------- lamps ----------
+const lamps = new Lamps(lampLayout(), anim.lamps);
+const lampRule = lampRules(lamps);
+
+// ---------- time: launch slow motion, cupid, mini games, the jackpot reels ----------
 const slow = { active: false, secs: 0, scale: 1, amount: 0 };
-function slowFrame(dt, ballLeftLane) {
-  if (slow.active) { slow.secs += dt; if ((ballLeftLane && slow.secs > 0.5) || slow.secs > 3) slow.active = false; }
-  const want = slow.active ? 0.13 : 1;
-  slow.scale += (want - slow.scale) * (1 - Math.exp(-(slow.active ? 14 : 4) * dt));
-  slow.amount = (1 - slow.scale) / 0.87;
-  if (!slow.active && slow.scale > 0.995) { slow.scale = 1; slow.amount = 0; }
-}
+const cupid = { active: false, secs: 0, scale: 1, zone: null };
+const focus = { value: 0, target: 0, dim: 0, dimTarget: 0, timeScale: 1 };
+let mini = null, jackpotSeq = null, portalCam = null, intro = null;
+
 function leadBall(st) {
   let best = -1;
   for (let i = 0; i < MAX_BALLS; i++) {
-    const s = st[64 + i * 8];
-    if (s === 1 || s === 2 || s === 3) { if (best < 0 || st[64 + i * 8 + 2] < st[64 + best * 8 + 2]) best = i; }
+    const s = st[S.BALL0 + i * 8];
+    if (s === 1 || s === 2 || s === 3) { if (best < 0 || st[S.BALL0 + i * 8 + 2] < st[S.BALL0 + best * 8 + 2]) best = i; }
   }
-  return best < 0 ? null : { x: st[64 + best * 8 + 1], y: st[64 + best * 8 + 2], z: st[64 + best * 8 + 3] };
-}
-function placeCamera(dt, t) {
-  if (params.has('eye')) {
-    const e = params.get('eye').split(',').map(Number), a = params.get('at').split(',').map(Number);
-    camera.position.copy(tableGroup.localToWorld(T(...e))); camera.lookAt(tableGroup.localToWorld(T(...a)));
-    camera.fov = +(params.get('fov') || 35); camera.updateProjectionMatrix(); return;
-  }
-  const st = sim.state;
-  const waiting = st[0] === 1 && waitingOnPlunger(st);
-  rig.update(dt, t, leadBall(st), waiting, slow.amount, st[7]);
-}
-function waitingOnPlunger(st) {
-  for (let i = 0; i < MAX_BALLS; i++) { const o = 64 + i * 8; if (st[o] === 1 && st[o + 1] > 0.236 && st[o + 2] < 0.09 && Math.hypot(st[o + 4], st[o + 5]) < 0.3) return true; }
-  return false;
+  return best < 0 ? null : { x: st[S.BALL0 + best * 8 + 1], y: st[S.BALL0 + best * 8 + 2], z: st[S.BALL0 + best * 8 + 3] };
 }
 
-// ---------- input ----------
-let input = 0, startPulse = 0;
-const keyBits = {
-  KeyZ: IN.LEFT, ShiftLeft: IN.LEFT, ArrowLeft: IN.LEFT, ControlLeft: IN.LEFT,
-  Slash: IN.RIGHT, ShiftRight: IN.RIGHT, ArrowRight: IN.RIGHT, ControlRight: IN.RIGHT,
-  Space: IN.PLUNGE, ArrowDown: IN.PLUNGE, Enter: IN.PLUNGE,
-  KeyX: IN.NUDGE_L, Period: IN.NUDGE_R, ArrowUp: IN.NUDGE_UP,
-};
+// ---------- input (his keys: arrows/A/D/Shift flip, Down/S pull, Space nudge) ----------
+let input = 0, startPulse = 0, started = false, paused = false;
 const sound = new Sound();
-let paused = false, started = false;
+const FLIP_L = ['ArrowLeft', 'KeyA', 'ShiftLeft', 'KeyZ', 'ControlLeft'], FLIP_R = ['ArrowRight', 'KeyD', 'ShiftRight', 'Slash', 'ControlRight'];
+const PLUNGE = ['ArrowDown', 'KeyS', 'Enter', 'NumpadEnter'], NUDGE = ['Space', 'KeyX', 'Period', 'ArrowUp'];
+const bitOf = code => FLIP_L.includes(code) ? IN.LEFT : FLIP_R.includes(code) ? IN.RIGHT : PLUNGE.includes(code) ? IN.PLUNGE : NUDGE.includes(code) ? IN.NUDGE : 0;
 function begin() {
   sound.start();
-  if (!started) { started = true; $('title').classList.add('gone'); }
-  if (sim.state[0] !== 1) startPulse = 2;
+  if (!started) { started = true; $('title').classList.add('gone'); intro = null; }
+  if (sim.state[S.MODE] !== 1) startPulse = 2;
 }
+function miniPress(side) { if (mini && !mini.done) { mini.press(side); sound.miniBlip(side === 'left' ? 2 : 5); } }
 addEventListener('keydown', e => {
-  if (e.repeat) { if (keyBits[e.code]) e.preventDefault(); return; }
+  if (e.repeat) { if (bitOf(e.code)) e.preventDefault(); return; }
   if (e.code === 'KeyC') { rig.next(); try { localStorage.setItem('kiss-view', rig.mode); } catch {} return; }
   if (e.code === 'KeyM') { sound.start(); sound.toggleMusic(); return; }
   if (e.code === 'KeyP' || e.code === 'Escape') { paused = !paused; $('pause').hidden = !paused; return; }
-  if (e.code === 'KeyS' || e.code === 'Digit1' || (e.code === 'Enter' && sim.state[0] !== 1)) { begin(); e.preventDefault(); return; }
-  const b = keyBits[e.code];
-  if (b) { input |= b; e.preventDefault(); if (!started) begin(); }
+  const mode = sim.state[S.MODE];
+  if (dmd.mode === 'gameover' && dmd.R.phase && dmd.R.phase !== 'over') {
+    const k = { ArrowUp: 'ArrowUp', KeyW: 'ArrowUp', ArrowDown: 'ArrowDown', KeyS: 'ArrowDown', ArrowLeft: 'ArrowLeft', KeyA: 'ArrowLeft', ArrowRight: 'ArrowRight', KeyD: 'ArrowRight', Enter: 'Enter', Space: 'Space', Backspace: 'Backspace' }[e.code];
+    if (k) { dmd.input(k); e.preventDefault(); return; }
+  }
+  if (mode !== 1 && (e.code === 'Enter' || e.code === 'NumpadEnter' || e.code === 'Digit1')) { begin(); e.preventDefault(); return; }
+  const b = bitOf(e.code);
+  if (b) {
+    input |= b; e.preventDefault(); if (!started) begin();
+    if (b === IN.LEFT) miniPress('left'); if (b === IN.RIGHT) miniPress('right');
+  }
 });
-addEventListener('keyup', e => { const b = keyBits[e.code]; if (b) { input &= ~b; e.preventDefault(); } });
+addEventListener('keyup', e => { const b = bitOf(e.code); if (b) { input &= ~b; e.preventDefault(); } });
 addEventListener('blur', () => { input = 0; });
 $('start').addEventListener('click', begin);
-const hold = (el, bit) => {
-  el.addEventListener('pointerdown', e => { e.preventDefault(); if (!started || sim.state[0] !== 1) begin(); input |= bit; });
+const hold = (el, bit, side) => {
+  el.addEventListener('pointerdown', e => {
+    e.preventDefault();
+    if (dmd.mode === 'gameover' && dmd.R.phase === 'entry') { dmd.input(side === 'left' ? 'ArrowUp' : 'ArrowRight'); return; }
+    if (!started || sim.state[S.MODE] !== 1) begin();
+    input |= bit; if (side) miniPress(side);
+  });
   for (const ev of ['pointerup', 'pointercancel', 'pointerleave']) el.addEventListener(ev, () => { input &= ~bit; });
 };
-hold($('tl'), IN.LEFT); hold($('tr'), IN.RIGHT); hold($('tp'), IN.PLUNGE);
+hold($('tl'), IN.LEFT, 'left'); hold($('tr'), IN.RIGHT, 'right'); hold($('tp'), IN.PLUNGE);
 
-// ---------- events -> display, sound, light ----------
-const fmt = n => Math.round(n).toLocaleString('en-US');
-const fx = { flash: 0 };
-let high = 0;
-try { high = +(localStorage.getItem('kiss-high') || 0); sim.setHighScore(high); } catch {}
-function handle(e) {
+// ---------- events -> display, sound, lamps, camera ----------
+const EXTRA_SUB = ['FORK LOOP', 'SCORE REWARD', 'MINI GAME WON'];
+function handle(e, st) {
   sound.play(e);
+  const live = st[S.MODE] === 1;
   switch (e.kind) {
-    case EV.BUMPER: burst(e.x, e.y, 6, 0.7); rig.bumper(e.speed); break;
-    case EV.SLING: anim.slings[e.id].k = 1; rig.addTrauma(0.08); break;
-    case EV.GAME_START: dmd.clear(); dmd.show('two', 'K I S S', 'ENJOY THE TABLE', 2.2, 2); break;
-    case EV.NEW_BALL: dmd.show('two', `BALL ${e.id}`, 'SKILL SHOT: THE BLINKING LANE', 2.2); break;
-    case EV.LANES_DONE: dmd.show('two', 'K  I  S  S', `BONUS ${e.id}X  ·  KICKBACK LIT`, 2.2, 2); burst(0, 0.82, 20); break;
-    case EV.TARGETS_DONE: dmd.show('lips', 'R O S E', 'COMPLETE', 1.6); break;
-    case EV.LOCK_LIT: dmd.show('lips', 'LOCK LIT', 'SHOOT THE LIPS', 2.2, 2); break;
-    case EV.LOCK: dmd.show('lips', `LOCK ${e.id}`, 'A KISS IS KEPT', 2.4, 3); burst(e.x, e.y, 24); fx.flash = 1; break;
-    case EV.MULTIBALL: dmd.show('jackpot', 'MULTIBALL', 'SHOOT THE RAMP FOR JACKPOTS', 3.5, 4); burst(e.x, e.y, 60, 1.6); rig.addTrauma(0.4); rig.fovVel += 15; fx.flash = 1.5; break;
-    case EV.JACKPOT: dmd.show('jackpot', 'JACKPOT', fmt(250000 * e.id), 2.6, 4); burst(e.x, e.y, 50, 1.4); fx.flash = 1.2; rig.addTrauma(0.3); rig.fovVel += 12; break;
-    case EV.MULTIBALL_END: dmd.show('two', 'MULTIBALL', 'OVER', 1.4, 2); break;
-    case EV.SKILL: dmd.show('two', 'SKILL SHOT', '25,000', 2, 3); burst(e.x, e.y, 30); break;
-    case EV.ORBIT: dmd.show('big', 'ORBIT', '', 1); break;
-    case EV.RAMP_DONE: if (!sim.state[13]) dmd.show('big', 'RAMP', '', 1); break;
-    case EV.COMBO: dmd.show('two', `COMBO ×${e.id + 1}`, fmt(15000 * e.id), 1.4, 2); burst(e.x, e.y, 10); break;
-    case EV.BALL_SAVE: dmd.show('two', 'BALL SAVED', 'ANOTHER KISS', 1.8, 3); break;
-    case EV.KICKBACK: dmd.show('big', 'KICKBACK', '', 1.2, 2); rig.launch(0.6); break;
-    case EV.KICKBACK_LIT: break;
-    case EV.BONUS: dmd.show('two', `BONUS ${fmt(e.speed)}`, `${e.id}X MULTIPLIER`, 2.2, 3); break;
-    case EV.TILT_WARN: dmd.show('big', 'CAREFUL', '', 1.2, 4); rig.thud(); break;
-    case EV.TILT: dmd.show('big', 'TILT', '', 3, 5); rig.thud(); rig.addTrauma(0.3); break;
-    case EV.NUDGE: if (e.id === 0) rig.nudge(1); break;
-    case EV.LAUNCH: rig.launch(e.speed); slow.active = true; slow.secs = 0; break;
-    case EV.DRAIN: rig.thud(); break;
-    case EV.GAME_OVER: {
-      const s = sim.score();
-      if (s > high) { high = s; try { localStorage.setItem('kiss-high', String(s)); } catch {} dmd.show('two', 'NEW HIGH SCORE', fmt(s), 3, 5); }
-      else dmd.show('two', 'GAME OVER', fmt(s), 3, 5);
+    case EV.BUMPER: {
+      burst(e.x, e.y, 6, 0.7); rig.bumper(e.speed); anim.candles.forEach(c => { c.k = 1; });
+      const r = lampRule.bumper(e.id);
+      if (live) dmd.push('spell', { lit: r === 'word' ? 9 : r, flash: r === 'word' ? -1 : r - 1, duration: r === 'word' ? 2.4 : 1.1 }, 'spell');
       break;
     }
-    case EV.SAUCER_IN: burst(e.x, e.y, 8, 0.6); break;
+    case EV.SLING: anim.slings[e.id].k = 1; rig.addTrauma(0.08); break;
+    case EV.LANE: lampRule.lane(e.id); anim.candles.forEach(c => { c.k = 0.6; }); break;
+    case EV.TARGET: rig.bumper(e.speed * 0.3); lampRule.target(e.id); burst(e.x, e.y, 5, 0.5); break;
+    case EV.CHERRY: lampRule.cherry(); { const c = anim.cherries[e.id]; if (c) c.k = 1; } break;
+    case EV.TARGET_RESET: lampRule.event('target_reset'); break;
+    case EV.GAME_START: dmd.setMode('game'); dmd.clearOverlays(); lampRule.reset(); storage.d.games++; storage.save(); break;
+    case EV.LAUNCH: rig.launch(e.speed); slow.active = true; slow.secs = 0; lampRule.event('launch'); anim.candles.forEach(c => { c.k = 1; }); break;
+    case EV.POST: lampRule.event(e.id === 1 ? 'post_up' : e.id === 0 ? 'post_off' : 'post_down'); break;
+    case EV.REBORN: dmd.card('reborn'); lampRule.event('reborn'); moods.flash('reborn', 3.5); break;
+    case EV.FLANK: dmd.card('outlane_save'); burst(e.x, e.y, 10); rig.launch(0.5); { const f = anim.flanks[e.id]; if (f) f.k = 1; } break;
+    case EV.GUARD: dmd.card('guard'); lampRule.event('guard'); break;
+    case EV.BANK: dmd.card('bank', { subtitle: `BONUS X${e.speed | 0}` }); burst(e.id ? -0.13 : 0.19, e.id ? 0.72 : 0.46, 16); break;
+    case EV.SLING_MULT: dmd.card('slings', { subtitle: `HEARTBEAT X${e.id}` }); break;
+    case EV.MULTIPLIER: dmd.push('bonus', { x: e.id }, 'bonus'); break;
+    case EV.JACKPOT_LIT: lampRule.event('jackpot_lit', e.id); if (e.id) dmd.card('jackpot_lit'); break;
+    case EV.LOCK: lampRule.event('locks', e.id); burst(e.x, e.y, 18); if (e.speed < 0.5) dmd.card('lock', { subtitle: `DAEMON ${e.id} OF 3` }); break;
+    case EV.LOCK_TIMEOUT: lampRule.event('locks', e.id); break;
+    case EV.MULTIBALL: dmd.card('multiball'); burst(e.x, e.y, 60, 1.6); rig.addTrauma(0.4); rig.fovVel += 15; lampRule.event('locks', 0); break;
+    case EV.PORTAL:
+      if (live) dmd.card('portal');
+      if (st[S.PLAYING] <= 1) portalCam = { t: 0 };
+      rig.bumper(7); burst(e.x, e.y, 20, 1.1);
+      break;
+    case EV.PORTAL_EXIT: rig.launch(0.5); burst(e.x, e.y, 12); break;
+    case EV.BOOST: if (e.id) dmd.card('portal_boost'); break;
+    case EV.JACKPOT: startJackpot(e.speed); burst(e.x, e.y, 50, 1.4); moods.flash('jackpot', 3); lampRule.event('jackpot'); break;
+    case EV.EXTRA_WINDOW: lampRule.event('extra_window', e.id); if (e.id) dmd.card('extra_window'); break;
+    case EV.EXTRA_BALL: dmd.card('extra_ball', { subtitle: EXTRA_SUB[e.id] || 'SHOOT AGAIN' }); lampRule.event('extra_ball'); moods.flash('extra', 3); break;
+    case EV.EXTRA_USED: dmd.card('extra_used'); lampRule.event('extra_used'); break;
+    case EV.ORBIT: lampRule.event('orbit'); break;
+    case EV.RAMP_DONE: lampRule.event('ramp'); break;
+    case EV.CUPID:
+      { const z = anim.cupids[e.id]; if (z) z.k = 1; }
+      if (live && st[S.PLAYING] <= 1 && st[S.PORTAL] === 0) { cupid.active = true; cupid.secs = 0; cupid.zone = e; dmd.card('cupid'); }
+      break;
+    case EV.DRAIN: if (e.id && live) { dmd.card('drain'); rig.thud(); lampRule.event('drain'); } break;
+    case EV.BONUS: dmd.card('bonus_end', { subtitle: `${fmt(e.speed / Math.max(1, e.id))} X ${e.id}` }); break;
+    case EV.NUDGE: if (e.id === 0) rig.nudge(e.speed); break;
+    case EV.VALENTINE: dmd.card('valentine'); burst(0, 0.5, 60, 1.6); break;
+    case EV.MINI_START: startMini(e.id); break;
+    case EV.MINI_ABORT: if (mini) mini.abort(); endMini(true); break;
+    case EV.GAME_OVER:
+      dmd.clearOverlays(); dmd.setState({ score: sim.score() }); dmd.setMode('gameover');
+      endMini(true); jackpotSeq = null; focus.target = 0; focus.dimTarget = 0; focus.timeScale = 1;
+      break;
   }
 }
 
-// ---------- lamps ----------
-function setLamp(id, level) { const l = anim.lamps[id]; if (l) l.level = level; }
-function lampFrame(t, st, dt) {
-  const blink = Math.sin(t * 12) > 0 ? 1 : 0.08, slow = Math.sin(t * 4) > 0 ? 1 : 0.15;
-  const mode = st[0];
-  if (mode !== 1) {
-    // attract: a slow chase across every insert
-    const ids = Object.keys(anim.lamps);
-    ids.forEach((id, i) => setLamp(id, 0.5 + 0.5 * Math.sin(t * 3 - i * 0.45) > 0.75 ? 1 : 0.06));
-  } else {
-    for (let i = 0; i < 4; i++) setLamp(`lane${i}`, st[16 + i] === 1 ? 1 : st[16 + i] === 2 ? blink : 0.05);
-    for (let i = 0; i < 4; i++) setLamp(`rose${i}`, st[20 + i] ? 1 : 0.05);
-    setLamp('lock', st[13] ? 0.05 : st[24] ? blink : 0.05);
-    for (let i = 0; i < 3; i++) setLamp(`lockheart${i}`, st[13] ? slow : st[12] > i ? 1 : 0.05);
-    setLamp('ramp', st[13] ? blink : st[30] ? slow : 0.12);
-    setLamp('orbit', st[30] ? slow : 0.12);
-    setLamp('kickback', st[14] ? 1 : 0.05);
-    for (let i = 0; i < 5; i++) setLamp(`mult${i}`, st[3] >= i + 2 ? 1 : 0.05);
-    const save = st[6];
-    setLamp('save', save > 3 ? 1 : save > 0 ? blink : 0.05);
-    setLamp('inlane0', st[30] ? slow : 0.08); setLamp('inlane1', st[30] ? slow : 0.08);
-  }
-  for (const id in anim.lamps) {
-    const l = anim.lamps[id];
-    l.shown = l.shown === undefined ? l.level : l.shown + (l.level - l.shown) * Math.min(1, dt * 25);
-    l.mat.emissiveIntensity = l.shown < 0.1 ? 0 : l.shown * 2.6;
-  }
+function startMini(id) {
+  const Mini = MINIS[id];
+  if (!Mini) return;
+  mini = new Mini((Date.now() & 65535) | 1);
+  dmd.push('minigame', { run: mini }, 'minigame');
+  focus.target = 1; focus.dimTarget = 0.72; focus.timeScale = 0.3;
+}
+function endMini(aborted) {
+  if (!mini) return;
+  if (!aborted) sim.miniEnd(mini.points, mini.result === 'win');
+  mini = null;
+  if (!jackpotSeq) { focus.target = 0; focus.dimTarget = 0; focus.timeScale = 1; }
+}
+function startJackpot(value) {
+  dmd.push('jackpot', { value }, 'jackpot');
+  sound.reels(JR.reelStops, JR.win);
+  const digits = String(Math.round(value)).length;
+  for (let i = 0; i < digits; i++) setTimeout(() => sound.coin(i, digits), (JR.lockStart + (JR.lockEnd - JR.lockStart) * i / Math.max(1, digits - 1)) * 1000);
+  jackpotSeq = { t: 0 };
+  focus.target = 0.45; focus.dimTarget = 0.55; focus.timeScale = 0.35;
+}
+
+// ---------- the intro fly-through (his opening camera move) ----------
+function makeIntro() {
+  const L = (x, y, h) => tableGroup.localToWorld(T(x, y, h));
+  const bb = (x, y, z) => backbox.localToWorld(new THREE.Vector3(x, y, z));
+  return { t: 0, secs: 18, keys: [
+    { at: 0, pos: bb(0, bbH + 0.35, 0.55), look: bb(0, bbH + 0.12, 0) },
+    { at: 3, pos: bb(0, bbH - 0.05, 0.55), look: bb(0, 0.3, 0) },
+    { at: 7, pos: L(0.1, 0.75, 0.22), look: L(0, 0.45, 0.02) },
+    { at: 11, pos: L(-0.18, 0.2, 0.26), look: L(-0.05, 0.6, 0.03) },
+    { at: 15, pos: L(0.22, 0.05, 0.32), look: L(0.05, 0.55, 0.0) },
+    { at: 18, pos: null, look: null },
+  ] };
+}
+function sampleIntro(it) {
+  const k = it.keys, last = k[k.length - 1];
+  if (!last.pos) { last.pos = rig.his([-0.09, 1.9, 2.3]); last.look = rig.his([0, 0, 0]); }
+  const t = clamp(it.t, 0, it.secs);
+  let i = 0; while (i < k.length - 2 && t > k[i + 1].at) i++;
+  const f = smooth((t - k[i].at) / (k[i + 1].at - k[i].at));
+  override.pos.lerpVectors(k[i].pos, k[i + 1].pos, f);
+  override.target.lerpVectors(k[i].look, k[i + 1].look, f);
 }
 
 // ---------- the frame loop ----------
 const clock = new THREE.Clock();
-let last = 0, dmdAcc = 0, scoreShown = -1;
-placeCamera(0, 0);
+let dmdAcc = 0, scoreShown = -1, lastInfo = '', lastCam = '';
+const tmpQ = new THREE.Quaternion(), axis = new THREE.Vector3(), dmdWorld = new THREE.Vector3(), up = new THREE.Vector3(0, 0.17, 0.42);
 $('loading').textContent = '';
-const tmpV = new THREE.Vector3(), tmpQ = new THREE.Quaternion(), axis = new THREE.Vector3();
-let lastInfo = '', lastCam = '';
+if (params.has('autostart')) { started = true; $('title').style.display = 'none'; startPulse = 2; }
+else if (!params.has('nointro')) intro = makeIntro();
 
 function frame() {
   const dt = Math.min(0.05, clock.getDelta());
   const t = clock.elapsedTime;
+  let st = sim.state;
+
+  // time scale: the slowest of the launch, cupid, mini-game and jackpot effects
+  if (slow.active) { slow.secs += dt; const lb = leadBall(st); if ((lb && lb.x < 0.215 && slow.secs > 0.5) || slow.secs > 3) slow.active = false; }
+  slow.scale += ((slow.active ? 0.13 : 1) - slow.scale) * (1 - Math.exp(-(slow.active ? 14 : 4) * dt));
+  slow.amount = (1 - slow.scale) / 0.87;
+  if (cupid.active) { cupid.secs += dt; if (cupid.secs > 1.9) cupid.active = false; }
+  cupid.scale += ((cupid.active ? 0.12 : 1) - cupid.scale) * (1 - Math.exp(-(cupid.active ? 12 : 2.5) * dt));
+  focus.value += (focus.target - focus.value) * Math.min(1, dt * 4);
+  focus.dim += (focus.dimTarget - focus.dim) * Math.min(1, dt * 4);
+  const timeScale = Math.min(slow.scale, cupid.scale, focus.timeScale);
+
   if (!paused) {
     let bits = input;
     if (startPulse > 0) { bits |= IN.START; startPulse--; }
-    const events = sim.update(dt * slow.scale, bits);
-    for (const e of events) handle(e);
+    const events = sim.update(dt * timeScale, bits);
+    st = sim.state;
+    for (const e of events) handle(e, st);
   }
-  const st = sim.state;
+  if (mini && mini.done) endMini(false);
+  if (jackpotSeq) {
+    jackpotSeq.t += dt;
+    if (jackpotSeq.t > JR.count && focus.timeScale < 1 && !mini) { focus.target = 0.3; focus.dimTarget = 0.2; focus.timeScale = 1; }
+    if (jackpotSeq.t > JR.total) { jackpotSeq = null; if (!mini) { focus.target = 0; focus.dimTarget = 0; } }
+  }
 
-  // flippers, spinner, plunger, lips
-  anim.flippers[0].rotation.y = st[8];
-  anim.flippers[1].rotation.y = st[9];
-  if (anim.spinner) anim.spinner.rotation.x = st[10];
-  if (anim.plunger) anim.plunger.position.z = anim.plunger.userData.z0 + st[7] * 0.045;
-  anim.upperLip.rotation.x = -st[11] * 0.28;
-  anim.lipsMat.emissiveIntensity = st[24] || st[13] ? 0.25 + 0.25 * Math.sin(t * 5) : 0.02;
-  anim.kissLight.intensity = st[24] || st[13] ? 0.012 + 0.008 * Math.sin(t * 5) : 0;
+  // table pieces
+  anim.flippers[0].rotation.y = st[S.FLIP_L];
+  anim.flippers[1].rotation.y = st[S.FLIP_R];
+  if (anim.spinner) anim.spinner.rotation.x = st[S.SPINNER];
+  if (anim.plunger) anim.plunger.position.z = anim.plunger.userData.z0 + st[S.PLUNGER] * 0.045;
+  const lockOpen = st[S.LOCKED] > 0 || st[S.MULTIBALL] ? 1 : 0;
+  anim.lipsOpen = (anim.lipsOpen ?? 0) + (lockOpen - (anim.lipsOpen ?? 0)) * Math.min(1, dt * 4);
+  anim.upperLip.rotation.x = -anim.lipsOpen * 0.28;
+  anim.lipsMat.emissiveIntensity = lockOpen ? 0.25 + 0.25 * Math.sin(t * 5) : 0.02;
+  anim.kissLight.intensity = lockOpen ? 0.012 + 0.008 * Math.sin(t * 5) : 0;
   for (let i = 0; i < 3; i++) {
-    const b = anim.bumpers[i], lit = st[25 + i];
-    b.bodyMat.emissiveIntensity = 0.05 + lit * 2.5;
+    const b = anim.bumpers[i], lit = st[S.BUMPER_LIT + i], boost = st[S.BOOST] > 0 ? 0.6 + 0.4 * Math.sin(t * 10) : 0;
+    b.bodyMat.emissiveIntensity = 0.05 + lit * 2.5 + boost;
     b.light.intensity = lit * 1.5;
     const s = 1 + lit * 0.12; b.rose.scale.set(s, 0.7 * s, s);
     b.rose.rotation.y += dt * (0.2 + lit * 6);
   }
   for (const s of anim.slings) { s.k = Math.max(0, s.k - dt * 6); s.mat.emissiveIntensity = 0.15 + s.k * 3; s.light.intensity = s.k * 1.2; }
-  anim.targets.forEach((tg, i) => { const want = st[20 + i] ? 1 : 0; tg.down += (want - tg.down) * Math.min(1, dt * 18); tg.grp.position.y = 0.015 - tg.down * 0.031; });
+  anim.targets.forEach((tg, i) => { if (!tg) return; const want = st[S.TARGETS + i] ? 1 : 0; tg.down += (want - tg.down) * Math.min(1, dt * 18); tg.grp.position.y = 0.015 - tg.down * 0.031; });
+  {
+    const p = anim.post, rise = st[S.POST_RISE], warn = st[S.POST_WARN] ? 0.5 + 0.5 * Math.sin(t * 22) : 1;
+    p.group.position.y = (rise - 1) * 0.03; p.group.visible = rise > 0.001;
+    p.capMat.emissiveIntensity = 0.4 + 3 * warn;
+  }
+  anim.flanks.forEach((f, i) => {
+    const rise = st[S.FLANK_L + i]; f.group.position.y = (rise - 1) * 0.036; f.group.visible = rise > 0.001;
+    f.k = Math.max(0, (f.k || 0) - dt * 3); f.mat.emissiveIntensity = 0.4 + f.k * 3;
+  });
+  for (const c of anim.cherries) { c.k = Math.max(0, c.k - dt * 4); c.mat.emissiveIntensity = 0.15 + c.k * 2; }
+  {
+    const pt = anim.portal, active = st[S.PORTAL] > 0, lit = st[S.JACKPOT_LIT] > 0;
+    pt.swirl.rotation.y += dt * (active ? 9 : lit ? 3 : 0.8);
+    pt.swirlMat.opacity = active ? 0.9 : lit ? 0.6 + 0.3 * Math.sin(t * 6) : 0.35;
+    pt.light.intensity = active ? 0.05 : lit ? 0.02 : 0.004;
+  }
+  for (const z of anim.cupids) { z.k = Math.max(0, z.k - dt * 0.8); z.mat.opacity = z.k * 0.6; }
+  anim.candles.forEach((c, i) => {
+    c.k = Math.max(0, c.k - dt * 1.5);
+    const f = 1 + 0.15 * Math.sin(t * 23 + i * 1.7) + 0.1 * Math.sin(t * 37 + i) + c.k * 0.8;
+    c.flame.scale.set(f, 2.2 * f, f); c.light.intensity = 0.015 * f;
+  });
 
   // balls
   let fastest = 0, onRamp = false;
   for (let i = 0; i < MAX_BALLS; i++) {
-    const o = 64 + i * 8, s = st[o], b = balls[i];
-    const visible = s === 1 || s === 2 || s === 3;
-    b.mesh.visible = visible; b.sh.visible = visible && s !== 2;
+    const o = S.BALL0 + i * 8, s = st[o], b = balls[i];
+    const visible = s === 1 || s === 2 || s === 3 || s === 4;
+    const scale = s === 3 ? st[o + 6] : 1;
+    b.mesh.visible = visible && scale > 0.02; b.sh.visible = b.mesh.visible && s !== 2;
     if (!visible) continue;
     const x = st[o + 1], y = st[o + 2], z = st[o + 3], vx = st[o + 4], vy = st[o + 5];
-    b.mesh.position.copy(T(x, y, z + BALL_R));
+    b.mesh.position.copy(T(x, y, z + BALL_R * scale));
+    b.mesh.scale.setScalar(Math.max(scale, 0.001));
     b.sh.position.copy(T(x + 0.006, y + 0.004, 0.0008));
     const sp = Math.hypot(vx, vy);
     if (s === 1) fastest = Math.max(fastest, sp);
     if (s === 2) onRamp = true;
-    if (sp > 1e-4) { axis.set(-vy, 0, -vx).normalize(); tmpQ.setFromAxisAngle(axis, sp * dt * slow.scale / BALL_R); b.mesh.quaternion.premultiply(tmpQ); }
+    if (sp > 1e-4) { axis.set(-vy, 0, -vx).normalize(); tmpQ.setFromAxisAngle(axis, sp * dt * timeScale / BALL_R); b.mesh.quaternion.premultiply(tmpQ); }
   }
-  sound.frame(fastest * slow.scale, onRamp);
+  sound.frame(fastest * timeScale, onRamp);
 
-  // dolphins
   if (mixer) mixer.update(dt);
   dolphins.forEach(d => { d.holder.position.y = bbH + 0.13 + 0.008 * Math.sin(t * 1.6 + d.side); d.holder.rotation.z = d.side * (0.55 + 0.05 * Math.sin(t * 1.6)); });
-  heartGlow.intensity = 0.5 + 0.3 * Math.sin(t * 1.3) + fx.flash;
-  fx.flash = Math.max(0, fx.flash - dt * 1.5);
-  rim.intensity = fx.flash * 6;
+  heartGlow.intensity = 0.5 + 0.3 * Math.sin(t * 1.3);
 
-  lampFrame(t, st, dt);
-  updatePetals(dt);
+  lamps.update(dt, t, st[S.MODE] !== 1);
+  updatePetals(dt * Math.max(timeScale, 0.3));
 
-  // display and HUD
+  // display
+  dmd.setState({
+    score: sim.score(), ball: st[S.BALL], multiplier: st[S.MULT], extraBalls: st[S.EXTRA], pot: sim.pot(),
+    ballSave: st[S.POST_UP] > 0,
+    modes: [...(st[S.JACKPOT_LIT] ? ['crown'] : []), ...(st[S.MULTIBALL] ? ['lips'] : []), ...(st[S.LOCKED] > 0 && !st[S.MULTIBALL] ? ['lock'] : []), ...(st[S.BOOST] > 0 ? ['rose'] : [])],
+  });
   dmdAcc += dt;
-  if (dmdAcc > 1 / 30) {
-    dmd.update(dmdAcc, { mode: st[0], score: sim.score(), ball: st[1], mult: st[3], multiball: st[13], lockLit: st[24], high: Math.max(high, sim.highScore()) });
-    dmdTex.needsUpdate = true; dmdAcc = 0;
+  if (dmdAcc > 1 / 30) { dmd.update(dmdAcc); dmdTex.needsUpdate = true; dmdAcc = 0; }
+
+  // camera: intro, portal and cupid moments, and the display during mini games and jackpots
+  let w = 0;
+  if (intro) {
+    intro.t += dt; sampleIntro(intro); w = 1; override.rate = 9;
+    if (intro.t >= intro.secs) intro = null;
+  } else {
+    override.rate = 0;
+    if (focus.value > 0.01) {
+      dmdMesh.getWorldPosition(dmdWorld);
+      override.target.copy(dmdWorld); override.pos.copy(dmdWorld).add(up);
+      w = Math.max(w, focus.value * 0.85);
+    }
+    if (portalCam) {
+      portalCam.t += dt;
+      const P = sim.table.portal, k = portalCam.t;
+      if (k < 1.5) {
+        override.target.copy(tableGroup.localToWorld(T(P.x - 0.01, P.y + 0.01, 0.04)));
+        override.pos.copy(tableGroup.localToWorld(T(P.x + 0.025, P.y - 0.18, 0.1)));
+      } else {
+        const f = smooth(clamp((k - 0.9) / 2, 0, 1));
+        override.target.copy(tableGroup.localToWorld(T(P.x + (P.exitX - P.x) * f, P.y + (P.exitY - P.y) * f, 0.02)));
+        override.pos.copy(tableGroup.localToWorld(T(P.x + (P.exitX - P.x) * f + 0.02, P.y + (P.exitY - P.y) * f - 0.25, 0.16)));
+      }
+      w = Math.max(w, smooth(clamp(k / 0.4, 0, 1)) * (1 - smooth(clamp((k - 2.6) / 0.6, 0, 1))));
+      if (k > 3.3) portalCam = null;
+    }
+    if (cupid.active && cupid.zone) {
+      const z = cupid.zone;
+      override.target.copy(tableGroup.localToWorld(T(z.x, z.y, 0.02)));
+      override.pos.copy(tableGroup.localToWorld(T(z.x - 0.15, z.y - 0.19, 0.12)));
+      w = Math.max(w, smooth(clamp(cupid.secs / 0.4, 0, 1)));
+    }
   }
+  override.w = w;
+  const waiting = st[S.MODE] === 1 && st[S.WAITING] > 0 && !mini;
+  rig.update(dt, t, leadBall(st), waiting, slow.amount, st[S.PLUNGER]);
+  moods.dim = focus.dim;
+  moods.update(dt, t, { mode: st[S.MODE], valentine: st[S.VALENTINE], multiball: st[S.MULTIBALL] > 0, boost: st[S.BOOST], locked: st[S.LOCKED], lastBall: st[S.BALL] >= st[S.BALLS] && st[S.EXTRA] === 0 });
+
+  // HUD
   const sc = sim.score();
   if (sc !== scoreShown) { scoreShown = sc; $('score').textContent = fmt(sc); }
-  const info = st[0] === 1 ? `BALL ${st[1]} OF ${st[31]}${st[13] ? ' · MULTIBALL' : ''}${st[5] ? ' · TILT' : ''}` : st[0] === 2 ? 'GAME OVER · PRESS S' : 'PRESS S TO START';
+  const info = st[S.MODE] === 1 ? `BALL ${st[S.BALL]} OF ${st[S.BALLS]}${st[S.EXTRA] ? ` · +${st[S.EXTRA]}` : ''}${st[S.MULTIBALL] ? ' · MULTIBALL' : ''}` : st[S.MODE] === 2 ? 'GAME OVER · ENTER TO PLAY' : 'PRESS ENTER TO START';
   if (info !== lastInfo) { $('ballinfo').textContent = info; lastInfo = info; }
-  const waiting = balls.some((_, i) => st[64 + i * 8] === 1 && st[64 + i * 8 + 1] > 0.236 && st[64 + i * 8 + 2] < 0.09);
-  $('plunger-meter').classList.toggle('show', st[0] === 1 && waiting);
-  $('plunger-fill').style.height = `${st[7] * 100}%`;
+  const cn = intro ? 'INTRO' : rig.label(); if (cn !== lastCam) { $('camname').textContent = cn; lastCam = cn; }
+  $('plunger-meter').classList.toggle('show', waiting);
+  $('plunger-fill').style.height = `${st[S.PLUNGER] * 100}%`;
 
-  const lb = leadBall(st);
-  slowFrame(dt, lb && lb.x < 0.215);
-  placeCamera(dt, t);
-  const cn = rig.label(); if (cn !== lastCam) { $('camname').textContent = cn; lastCam = cn; }
   composer.render();
   requestAnimationFrame(frame);
 }
-if (params.has('autostart')) { started = true; $('title').style.display = 'none'; startPulse = 2; }
 requestAnimationFrame(frame);
-window.__pinball = { sim, camera, scene, setInput: v => { input = v; }, rig };
+window.__pinball = { sim, camera, scene, rig, dmd, startMini, startJackpot, handle: e => handle(e, sim.state), setInput: v => { input = v; } };
