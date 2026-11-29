@@ -19,8 +19,8 @@ pub const MAX_BALLS: usize = 4;
 pub const STEP: f32 = 1.0 / 240.0;
 const SUBSTEPS: usize = 4;
 const TILT_DEG: f32 = 6.5;
-/// A little stronger than a real table so the ball reads well on a screen.
-const FEEL: f32 = 1.2;
+/// Real table: like Graveyard Pinball, gravity is the true rolling pull of a 6.5 degree slope.
+const FEEL: f32 = 1.0;
 const G: f32 = 9.81;
 const MAX_SPEED: f32 = 6.0;
 
@@ -551,7 +551,7 @@ impl Game {
         for i in 0..MAX_BALLS {
             let b = &mut self.balls[i];
             if b.st == BallState::Play && b.p.x > 0.236 && b.p.y < 0.09 && b.v.len() < 0.3 {
-                b.v = V2::new(0.0, 1.0 + power * 3.2);
+                b.v = V2::new(0.0, 0.37 + power * 2.33);
                 let p = b.p;
                 self.emit(ev::LAUNCH, (power * 100.0) as u8, power, p);
                 if self.ball_save_until == f32::MAX { self.ball_save_until = self.time + 12.0; self.skill_until = self.time + 7.0; }
@@ -612,7 +612,7 @@ impl Game {
                 match s.kind {
                     K_SLING if impact > 0.25 => {
                         let out = b.v.dot(nrm);
-                        let kick = 1.25;
+                        let kick = 0.7;
                         if out < kick { b.v = b.v.add(nrm.mul(kick - out)); }
                         self.emit(ev::SLING, s.id, impact, qp);
                         self.award(110, 10);
@@ -641,7 +641,7 @@ impl Game {
             b.p = bm.c.add(nrm.mul(rr));
             let vn = b.v.dot(nrm);
             let vt = b.v.sub(nrm.mul(vn));
-            let out = (-vn * 0.5).max(1.45);
+            let out = (-vn * 0.45).max(0.95);
             b.v = vt.mul(0.9).add(nrm.mul(out));
             if self.time - b.last_hit[0] > 0.05 {
                 b.last_hit[0] = self.time;
@@ -670,7 +670,7 @@ impl Game {
             let vrel = b.v.sub(vs);
             let vn = vrel.dot(nrm);
             if vn < 0.0 {
-                let e = if -vn < 0.1 { 0.0 } else { 0.32 };
+                let e = if -vn < 0.1 { 0.0 } else { 0.25 };
                 let mut vr = vrel.sub(nrm.mul((1.0 + e) * vn));
                 let vt = vr.sub(nrm.mul(vr.dot(nrm)));
                 vr = vr.sub(vt.mul(0.04));

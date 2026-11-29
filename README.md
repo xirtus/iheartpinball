@@ -10,6 +10,8 @@ A rose-gold, lips-themed 3D pinball table for SexOS. Built first on the Mac (Rus
 - The dolphin topper (Narayana) and padded-leather rails (Suprasurfer) come from private repos and are not committed; run `scripts/fetch-local-assets.sh` to copy them in. The game runs without them.
 - Lips path from SexOS `assets/brand/sexos-lips.svg`. three.js is MIT (`web/vendor/three-LICENSE`).
 
-Controls: Z and / (or arrows) flip, hold Space for the plunger, X . ↑ nudge, C camera, M music, P pause.
+Controls: Z and / (or arrows) flip, hold Space for the plunger, X . ↑ nudge, C cycles cameras (far, arcade, cinema, close, top, follow, horizon), M music, P pause.
+
+The camera rig (web/js/camera.js) and the ball feel follow Graveyard Pinball closely: its view set, easing, fit-to-width dolly, ball-level launch chase with slow motion, field-of-view punch and trauma shake, real 6.5° rolling gravity, and its restitution and plunger speeds.
 
 License: GPL-3.0-only, like SexOS.

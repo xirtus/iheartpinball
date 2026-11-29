@@ -64,7 +64,7 @@ export function buildTable(table, M, tex) {
       capG.push(cyl(s.ax, s.ay, s.r * 0.55, 0.03, 0, 12));
       continue;
     }
-    if (s.kind === K.WALL) metalDark.push(boxAlong(s.ax, s.ay, s.bx, s.by, 0.007, 0.038));
+    if (s.kind === K.WALL) metalDark.push(boxAlong(s.ax, s.ay, s.bx, s.by, 0.007, Math.abs(s.ax - 0.235) < 1e-3 && Math.abs(s.bx - 0.235) < 1e-3 ? 0.02 : 0.038));
     else if (s.kind === K.GUIDE) metal.push(boxAlong(s.ax, s.ay, s.bx, s.by, 0.006, 0.026));
     else if (s.kind === K.LANE) metalDark.push(boxAlong(s.ax, s.ay, s.bx, s.by, 0.007, 0.022));
     else if (s.kind === K.RAMPWALL) metalDark.push(boxAlong(s.ax, s.ay, s.bx, s.by, 0.006, 0.03));

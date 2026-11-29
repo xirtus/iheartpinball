@@ -11,8 +11,11 @@ import { buildTable, materials, T } from './build.js';
 import { paintBackglass, BOARD } from './art.js';
 import { Dmd } from './dmd.js';
 import { Sound } from './audio.js';
+import { CameraRig, VIEW_TILT, VIEW_ORDER } from './camera.js';
 
-const SLOPE = 6.5 * Math.PI / 180;
+// The playfield is drawn at the same steep viewing tilt as Graveyard Pinball; the ball's
+// physics uses a real 6.5 degree table regardless.
+const SLOPE = VIEW_TILT;
 const $ = id => document.getElementById(id);
 const params = new URLSearchParams(location.search);
 
@@ -54,7 +57,7 @@ function makeEnv() {
 scene.environment = pmrem.fromScene(makeEnv(), 0.02).texture;
 scene.environmentIntensity = 1.15;
 
-const camera = new THREE.PerspectiveCamera(40, innerWidth / innerHeight, 0.01, 20);
+const camera = new THREE.PerspectiveCamera(70, innerWidth / innerHeight, 0.01, 20);
 
 const hemi = new THREE.HemisphereLight(0xffd6c8, 0x2a0a14, 0.55); scene.add(hemi);
 const key = new THREE.DirectionalLight(0xffe6dc, 1.25);
@@ -97,7 +100,7 @@ rim.position.copy(tableGroup.localToWorld(T(0, 1.6, 0.8)));
 rim.target.position.copy(tableGroup.localToWorld(T(0, 0.3, 0)));
 
 // playfield GI: warm bulbs along both sides and a wash from under the backbox
-for (const [x, y] of [[-0.25, 0.15], [-0.25, 0.45], [-0.25, 0.75], [0.25, 0.2], [0.25, 0.5], [0.25, 0.8], [0.0175, 1.05]]) {
+for (const [x, y] of [[-0.25, 0.45], [-0.25, 0.75], [0.25, 0.5], [0.25, 0.8], [0.0175, 1.05]]) {
   const l = new THREE.PointLight(0xffc9b5, 0.035, 0.4, 2); l.position.copy(tableGroup.localToWorld(T(x, y, 0.07))); scene.add(l);
 }
 const wash = new THREE.SpotLight(0xffe0d2, 0, 2.2, 0.75, 0.9, 1.2);
@@ -212,43 +215,40 @@ function resize() {
 addEventListener('resize', resize);
 
 // ---------- cameras ----------
-const CAMS = [
-  { name: 'CLASSIC', eye: [0.0175, -0.78, 0.78], at: [0.0175, 0.44, 0.0], fov: 38 },
-  { name: 'OVERHEAD', eye: [0.0175, 0.40, 1.75], at: [0.0175, 0.47, 0], fov: 36 },
-  { name: 'LOW', eye: [0.0175, -0.42, 0.26], at: [0.0175, 0.55, 0.02], fov: 46 },
-  { name: 'FOLLOW', follow: true, fov: 50 },
-];
-let camIndex = +(params.get('cam') ?? 0) % CAMS.length;
-const camEye = new THREE.Vector3(), camAt = new THREE.Vector3(), wantEye = new THREE.Vector3(), wantAt = new THREE.Vector3();
-let followY = 0.3, followX = 0;
-const pointer = { x: 0, y: 0 };
-addEventListener('pointermove', e => { pointer.x = e.clientX / innerWidth - 0.5; pointer.y = e.clientY / innerHeight - 0.5; });
-let shake = 0;
-function placeCamera(dt, snap) {
-  const c = CAMS[camIndex];
+const rig = new CameraRig(camera, tableGroup, T);
+const startView = params.get('view');
+if (startView && VIEW_ORDER.includes(startView)) rig.setMode(startView);
+try { const saved = localStorage.getItem('kiss-view'); if (!startView && saved && VIEW_ORDER.includes(saved)) rig.setMode(saved); } catch {}
+// slow motion, as on his launch: the world eases down to 13% speed while the ball rides the lane
+const slow = { active: false, secs: 0, scale: 1, amount: 0 };
+function slowFrame(dt, ballLeftLane) {
+  if (slow.active) { slow.secs += dt; if ((ballLeftLane && slow.secs > 0.5) || slow.secs > 3) slow.active = false; }
+  const want = slow.active ? 0.13 : 1;
+  slow.scale += (want - slow.scale) * (1 - Math.exp(-(slow.active ? 14 : 4) * dt));
+  slow.amount = (1 - slow.scale) / 0.87;
+  if (!slow.active && slow.scale > 0.995) { slow.scale = 1; slow.amount = 0; }
+}
+function leadBall(st) {
+  let best = -1;
+  for (let i = 0; i < MAX_BALLS; i++) {
+    const s = st[64 + i * 8];
+    if (s === 1 || s === 2 || s === 3) { if (best < 0 || st[64 + i * 8 + 2] < st[64 + best * 8 + 2]) best = i; }
+  }
+  return best < 0 ? null : { x: st[64 + best * 8 + 1], y: st[64 + best * 8 + 2], z: st[64 + best * 8 + 3] };
+}
+function placeCamera(dt, t) {
   if (params.has('eye')) {
     const e = params.get('eye').split(',').map(Number), a = params.get('at').split(',').map(Number);
     camera.position.copy(tableGroup.localToWorld(T(...e))); camera.lookAt(tableGroup.localToWorld(T(...a)));
     camera.fov = +(params.get('fov') || 35); camera.updateProjectionMatrix(); return;
   }
-  if (c.follow) {
-    const lead = balls.findIndex((_, i) => { const st = sim.state[64 + i * 8]; return st === 1 || st === 2; });
-    if (lead >= 0) { followX = sim.state[64 + lead * 8 + 1]; followY = sim.state[64 + lead * 8 + 2]; }
-    const fy = Math.max(0.15, Math.min(0.85, followY));
-    wantEye.copy(tableGroup.localToWorld(T(followX * 0.4, fy - 0.42, 0.34)));
-    wantAt.copy(tableGroup.localToWorld(T(followX * 0.6, fy + 0.12, 0)));
-  } else {
-    wantEye.copy(tableGroup.localToWorld(T(c.eye[0] + pointer.x * 0.06, c.eye[1], c.eye[2] - pointer.y * 0.05)));
-    wantAt.copy(tableGroup.localToWorld(T(...c.at)));
-  }
-  const aspectFov = c.fov * Math.max(1, 1.25 / camera.aspect);
-  camera.fov += (aspectFov - camera.fov) * (snap ? 1 : Math.min(1, dt * 3));
-  const k = snap ? 1 : 1 - Math.exp(-dt * (c.follow ? 3.5 : 2.5));
-  camEye.lerp(wantEye, k); camAt.lerp(wantAt, k);
-  camera.position.copy(camEye);
-  if (shake > 0) { camera.position.x += (Math.random() - 0.5) * shake * 0.01; camera.position.y += (Math.random() - 0.5) * shake * 0.01; shake = Math.max(0, shake - dt * 3); }
-  camera.lookAt(camAt);
-  camera.updateProjectionMatrix();
+  const st = sim.state;
+  const waiting = st[0] === 1 && waitingOnPlunger(st);
+  rig.update(dt, t, leadBall(st), waiting, slow.amount, st[7]);
+}
+function waitingOnPlunger(st) {
+  for (let i = 0; i < MAX_BALLS; i++) { const o = 64 + i * 8; if (st[o] === 1 && st[o + 1] > 0.236 && st[o + 2] < 0.09 && Math.hypot(st[o + 4], st[o + 5]) < 0.3) return true; }
+  return false;
 }
 
 // ---------- input ----------
@@ -268,7 +268,7 @@ function begin() {
 }
 addEventListener('keydown', e => {
   if (e.repeat) { if (keyBits[e.code]) e.preventDefault(); return; }
-  if (e.code === 'KeyC') { camIndex = (camIndex + 1) % CAMS.length; $('camname').textContent = CAMS[camIndex].name; return; }
+  if (e.code === 'KeyC') { rig.next(); try { localStorage.setItem('kiss-view', rig.mode); } catch {} return; }
   if (e.code === 'KeyM') { sound.start(); sound.toggleMusic(); return; }
   if (e.code === 'KeyP' || e.code === 'Escape') { paused = !paused; $('pause').hidden = !paused; return; }
   if (e.code === 'KeyS' || e.code === 'Digit1' || (e.code === 'Enter' && sim.state[0] !== 1)) { begin(); e.preventDefault(); return; }
@@ -292,28 +292,30 @@ try { high = +(localStorage.getItem('kiss-high') || 0); sim.setHighScore(high); 
 function handle(e) {
   sound.play(e);
   switch (e.kind) {
-    case EV.BUMPER: burst(e.x, e.y, 6, 0.7); shake = Math.max(shake, 0.25); break;
-    case EV.SLING: anim.slings[e.id].k = 1; break;
+    case EV.BUMPER: burst(e.x, e.y, 6, 0.7); rig.bumper(e.speed); break;
+    case EV.SLING: anim.slings[e.id].k = 1; rig.addTrauma(0.08); break;
     case EV.GAME_START: dmd.clear(); dmd.show('two', 'K I S S', 'ENJOY THE TABLE', 2.2, 2); break;
     case EV.NEW_BALL: dmd.show('two', `BALL ${e.id}`, 'SKILL SHOT: THE BLINKING LANE', 2.2); break;
     case EV.LANES_DONE: dmd.show('two', 'K  I  S  S', `BONUS ${e.id}X  ·  KICKBACK LIT`, 2.2, 2); burst(0, 0.82, 20); break;
     case EV.TARGETS_DONE: dmd.show('lips', 'R O S E', 'COMPLETE', 1.6); break;
     case EV.LOCK_LIT: dmd.show('lips', 'LOCK LIT', 'SHOOT THE LIPS', 2.2, 2); break;
     case EV.LOCK: dmd.show('lips', `LOCK ${e.id}`, 'A KISS IS KEPT', 2.4, 3); burst(e.x, e.y, 24); fx.flash = 1; break;
-    case EV.MULTIBALL: dmd.show('jackpot', 'MULTIBALL', 'SHOOT THE RAMP FOR JACKPOTS', 3.5, 4); burst(e.x, e.y, 60, 1.6); shake = 1; fx.flash = 1.5; break;
-    case EV.JACKPOT: dmd.show('jackpot', 'JACKPOT', fmt(250000 * e.id), 2.6, 4); burst(e.x, e.y, 50, 1.4); fx.flash = 1.2; shake = 0.6; break;
+    case EV.MULTIBALL: dmd.show('jackpot', 'MULTIBALL', 'SHOOT THE RAMP FOR JACKPOTS', 3.5, 4); burst(e.x, e.y, 60, 1.6); rig.addTrauma(0.4); rig.fovVel += 15; fx.flash = 1.5; break;
+    case EV.JACKPOT: dmd.show('jackpot', 'JACKPOT', fmt(250000 * e.id), 2.6, 4); burst(e.x, e.y, 50, 1.4); fx.flash = 1.2; rig.addTrauma(0.3); rig.fovVel += 12; break;
     case EV.MULTIBALL_END: dmd.show('two', 'MULTIBALL', 'OVER', 1.4, 2); break;
     case EV.SKILL: dmd.show('two', 'SKILL SHOT', '25,000', 2, 3); burst(e.x, e.y, 30); break;
     case EV.ORBIT: dmd.show('big', 'ORBIT', '', 1); break;
     case EV.RAMP_DONE: if (!sim.state[13]) dmd.show('big', 'RAMP', '', 1); break;
     case EV.COMBO: dmd.show('two', `COMBO ×${e.id + 1}`, fmt(15000 * e.id), 1.4, 2); burst(e.x, e.y, 10); break;
     case EV.BALL_SAVE: dmd.show('two', 'BALL SAVED', 'ANOTHER KISS', 1.8, 3); break;
-    case EV.KICKBACK: dmd.show('big', 'KICKBACK', '', 1.2, 2); shake = 0.5; break;
+    case EV.KICKBACK: dmd.show('big', 'KICKBACK', '', 1.2, 2); rig.launch(0.6); break;
     case EV.KICKBACK_LIT: break;
     case EV.BONUS: dmd.show('two', `BONUS ${fmt(e.speed)}`, `${e.id}X MULTIPLIER`, 2.2, 3); break;
-    case EV.TILT_WARN: dmd.show('big', 'CAREFUL', '', 1.2, 4); shake = 1; break;
-    case EV.TILT: dmd.show('big', 'TILT', '', 3, 5); shake = 1.5; break;
-    case EV.NUDGE: if (e.id === 0) shake = Math.max(shake, 0.5); break;
+    case EV.TILT_WARN: dmd.show('big', 'CAREFUL', '', 1.2, 4); rig.thud(); break;
+    case EV.TILT: dmd.show('big', 'TILT', '', 3, 5); rig.thud(); rig.addTrauma(0.3); break;
+    case EV.NUDGE: if (e.id === 0) rig.nudge(1); break;
+    case EV.LAUNCH: rig.launch(e.speed); slow.active = true; slow.secs = 0; break;
+    case EV.DRAIN: rig.thud(); break;
     case EV.GAME_OVER: {
       const s = sim.score();
       if (s > high) { high = s; try { localStorage.setItem('kiss-high', String(s)); } catch {} dmd.show('two', 'NEW HIGH SCORE', fmt(s), 3, 5); }
@@ -356,10 +358,10 @@ function lampFrame(t, st, dt) {
 // ---------- the frame loop ----------
 const clock = new THREE.Clock();
 let last = 0, dmdAcc = 0, scoreShown = -1;
-placeCamera(0, true);
+placeCamera(0, 0);
 $('loading').textContent = '';
 const tmpV = new THREE.Vector3(), tmpQ = new THREE.Quaternion(), axis = new THREE.Vector3();
-let lastInfo = '';
+let lastInfo = '', lastCam = '';
 
 function frame() {
   const dt = Math.min(0.05, clock.getDelta());
@@ -367,7 +369,7 @@ function frame() {
   if (!paused) {
     let bits = input;
     if (startPulse > 0) { bits |= IN.START; startPulse--; }
-    const events = sim.update(dt, bits);
+    const events = sim.update(dt * slow.scale, bits);
     for (const e of events) handle(e);
   }
   const st = sim.state;
@@ -403,9 +405,9 @@ function frame() {
     const sp = Math.hypot(vx, vy);
     if (s === 1) fastest = Math.max(fastest, sp);
     if (s === 2) onRamp = true;
-    if (sp > 1e-4) { axis.set(-vy, 0, -vx).normalize(); tmpQ.setFromAxisAngle(axis, sp * dt / BALL_R); b.mesh.quaternion.premultiply(tmpQ); }
+    if (sp > 1e-4) { axis.set(-vy, 0, -vx).normalize(); tmpQ.setFromAxisAngle(axis, sp * dt * slow.scale / BALL_R); b.mesh.quaternion.premultiply(tmpQ); }
   }
-  sound.frame(fastest, onRamp);
+  sound.frame(fastest * slow.scale, onRamp);
 
   // dolphins
   if (mixer) mixer.update(dt);
@@ -431,11 +433,13 @@ function frame() {
   $('plunger-meter').classList.toggle('show', st[0] === 1 && waiting);
   $('plunger-fill').style.height = `${st[7] * 100}%`;
 
-  placeCamera(dt, false);
+  const lb = leadBall(st);
+  slowFrame(dt, lb && lb.x < 0.215);
+  placeCamera(dt, t);
+  const cn = rig.label(); if (cn !== lastCam) { $('camname').textContent = cn; lastCam = cn; }
   composer.render();
   requestAnimationFrame(frame);
 }
-$('camname').textContent = CAMS[camIndex].name;
 if (params.has('autostart')) { started = true; $('title').style.display = 'none'; startPulse = 2; }
 requestAnimationFrame(frame);
-window.__pinball = { sim, camera, scene, setInput: v => { input = v; }, setCam: i => { camIndex = i; } };
+window.__pinball = { sim, camera, scene, setInput: v => { input = v; }, rig };
