@@ -7,8 +7,8 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
 import { loadSim, EV, IN, S, BALL_R, MAX_BALLS } from './sim.js';
-import { buildTable, materials, T } from './build.js';
-import { paintBackglass, lampLayout, BOARD } from './art.js';
+import { buildTable, materials, T, pedestal } from './build.js';
+import { paintBackglass, lampLayout, setLamps, BOARD } from './art.js';
 import { Dmd, Storage, MINIS, JR } from './dmd.js';
 import { Sound } from './audio.js';
 import { CameraRig, VIEW_TILT, VIEW_ORDER } from './camera.js';
@@ -80,7 +80,12 @@ tableGroup.position.set(0, 0.88, 0.45);
 // drawn at Graveyard Pinball's steeper viewing tilt; the ball's physics uses a real 6.5 degree table
 tableGroup.rotation.x = VIEW_TILT;
 scene.add(tableGroup);
-const { root, anim } = buildTable(sim.table, M);
+const [spots, lampJson] = await Promise.all(['./assets/gy/spots.json', './assets/gy/lamps.json'].map(u => fetch(u).then(r => r.json())));
+{
+  const K = 0.055 / 0.0135;
+  setLamps(lampJson, (u, v) => [(u + 0.0709) / K, 0.11 + (3.5332 - v) / K], sim.table.bumpers);
+}
+const { root, anim } = buildTable(sim.table, M, { spots });
 tableGroup.add(root);
 tableGroup.updateMatrixWorld(true);
 
@@ -203,14 +208,13 @@ const override = { pos: new THREE.Vector3(), target: new THREE.Vector3(), w: 0, 
 rig.override = override;
 
 // ---------- the cast: four adult beachgoers in swimwear watching the game (his skeleton actors) ----------
-const cast = new Cast(root, [
-  { x: -0.185, y: -0.105, h: 0.028, face: Math.PI },
-  { x: 0.215, y: -0.105, h: 0.028, face: Math.PI },
-  { x: -0.212, y: 1.035, face: 0.5 },
-  { x: 0.238, y: 1.005, face: -0.5 },
-], T);
+// his skeleton actors stand where the swimwear cast now stands, facing down the table at the player
+const actorSpots = spots.filter(p => /^skeleton_(king|mage|crossbow|swordsman|grunt)$/.test(p.type))
+  .map(p => ({ x: p.x, y: p.y, h: p.h || 0, face: Math.PI + (p.x < 0 ? -0.5 : p.x > 0.05 ? 0.5 : 0), base: p.type === 'skeleton_king' ? 'wave' : 'idle' }));
+for (const a of actorSpots) if (a.h > 0.004) root.add(pedestal(a.x, a.y, a.h, 0.03, M));
+const cast = new Cast(root, actorSpots, T);
 const ballWorld = new THREE.Vector3();
-const one = () => [Math.floor(Math.random() * 4)];
+const one = () => [Math.floor(Math.random() * Math.max(1, actorSpots.length))];
 
 // ---------- lamps ----------
 const lamps = new Lamps(lampLayout(), anim.lamps);
@@ -287,9 +291,8 @@ function handle(e, st) {
       break;
     }
     case EV.SLING: anim.slings[e.id].k = 1; rig.addTrauma(0.08); break;
-    case EV.LANE: lampRule.lane(e.id); anim.candles.forEach(c => { c.k = 0.6; }); break;
+    case EV.LANE: lampRule.lane(e.id); { const l = anim.lanterns[e.id]; if (l) l.k = 1; } anim.candles.forEach(c => { c.k = 0.6; }); break;
     case EV.TARGET: rig.bumper(e.speed * 0.3); lampRule.target(e.id); burst(e.x, e.y, 5, 0.5); break;
-    case EV.CHERRY: lampRule.cherry(); { const c = anim.cherries[e.id]; if (c) c.k = 1; } break;
     case EV.TARGET_RESET: lampRule.event('target_reset'); break;
     case EV.GAME_START: cast.react('wave', 2.5); dmd.setMode('game'); dmd.clearOverlays(); lampRule.reset(); storage.d.games++; storage.save(); break;
     case EV.LAUNCH: rig.launch(e.speed); slow.active = true; slow.secs = 0; lampRule.event('launch'); anim.candles.forEach(c => { c.k = 1; }); break;
@@ -421,7 +424,7 @@ function frame() {
   // table pieces
   anim.flippers[0].rotation.y = st[S.FLIP_L];
   anim.flippers[1].rotation.y = st[S.FLIP_R];
-  if (anim.spinner) anim.spinner.rotation.x = st[S.SPINNER];
+  if (anim.flippers[2]) anim.flippers[2].rotation.y = st[S.FLIP_T];
   if (anim.plunger) anim.plunger.position.z = anim.plunger.userData.z0 + st[S.PLUNGER] * 0.045;
   const lockOpen = st[S.LOCKED] > 0 || st[S.MULTIBALL] ? 1 : 0;
   anim.lipsOpen = (anim.lipsOpen ?? 0) + (lockOpen - (anim.lipsOpen ?? 0)) * Math.min(1, dt * 4);
@@ -446,7 +449,7 @@ function frame() {
     const rise = st[S.FLANK_L + i]; f.group.position.y = (rise - 1) * 0.036; f.group.visible = rise > 0.001;
     f.k = Math.max(0, (f.k || 0) - dt * 3); f.mat.emissiveIntensity = 0.4 + f.k * 3;
   });
-  for (const c of anim.cherries) { c.k = Math.max(0, c.k - dt * 4); c.mat.emissiveIntensity = 0.15 + c.k * 2; }
+  for (const l of anim.lanterns) { if (!l) continue; l.k = Math.max(0, l.k - dt * 2); l.mat.emissiveIntensity = 0.3 + l.k * 2.5; if (l.light) l.light.intensity = 0.006 + l.k * 0.03; }
   {
     const pt = anim.portal, active = st[S.PORTAL] > 0, lit = st[S.JACKPOT_LIT] > 0;
     pt.swirl.rotation.y += dt * (active ? 9 : lit ? 3 : 0.8);

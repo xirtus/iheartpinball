@@ -93,7 +93,7 @@ export function paintPlayfield(table) {
   g.globalAlpha = 1;
 
   // centre piece: the lips mark, softly glowing, with a ring of light
-  const cy = 0.40;
+  const cy = 0.33;
   g.save();
   const halo = g.createRadialGradient(X(0), Y(cy), S(0.02), X(0), Y(cy), S(0.13));
   halo.addColorStop(0, 'rgba(255,170,140,0.25)'); halo.addColorStop(1, 'rgba(255,170,140,0)');
@@ -107,35 +107,32 @@ export function paintPlayfield(table) {
   g.font = `300 ${S(0.016)}px "Avenir Next", "Futura", sans-serif`;
   spaced(g, 'S E X O S', X(0), Y(cy - 0.075));
 
-  // shooter lane: a rose-gold runner
-  g.fillStyle = 'rgba(0,0,0,0.25)'; g.fillRect(X(0.237), Y(0.79), S(0.031), S(0.85));
-  g.fillStyle = roseGrad(g, X(0.24), X(0.268)); g.globalAlpha = 0.5;
-  for (let y = 0.07; y < 0.72; y += 0.05) { g.fillRect(X(0.249), Y(y), S(0.007), S(0.018)); }
-  g.globalAlpha = 1;
-
-  // lane numbers under the top lanes, letters beside the target banks
-  g.font = `600 ${S(0.016)}px "Avenir Next", "Futura", sans-serif`;
+  // lane numbers beside his lanterns
+  g.font = `600 ${S(0.014)}px "Avenir Next", "Futura", sans-serif`;
   g.fillStyle = '#ffd2bb';
-  ['I', 'II', 'III'].forEach((ch, i) => { spaced(g, ch, X(-0.06 + 0.06 * i), Y(0.775)); });
+  (table.lanterns || []).forEach((l, i) => spaced(g, ['I', 'II', 'III'][i] || '', X(l.x), Y(l.y - 0.022)));
 
   // labels for the shots, SexOS style
   const label = (txt, x, y, size = 0.011, rot = 0, a = 0.85) => {
     g.save(); g.translate(X(x), Y(y)); g.rotate(rot); g.globalAlpha = a; g.fillStyle = '#ffd2bb';
     g.font = `500 ${S(size)}px "Avenir Next", "Futura", sans-serif`; spaced(g, txt, 0, 0); g.restore();
   };
-  label('ROOT SHELL', -0.098, 0.488, 0.0085, 0, 0.9);
-  label('DAEMON', 0.025, 0.488, 0.0075, 0, 0.85);
-  label('FORK', -0.162, 0.555, 0.009, -1.25);
-  label('RAMP', 0.12, 0.522, 0.008);
-  label('GREP -R', -0.12, 0.69, 0.0068, -0.46, 0.8);
-  label('LS -LA', 0.19, 0.392, 0.0062, 0, 0.8);
-  label('BONUS', 0, 0.305, 0.008, 0, 0.7);
-  label('SHOOT AGAIN', 0, 0.205, 0.0068, 0, 0.75);
-  label('SPINNER', -0.21, 0.70, 0.0065, -Math.PI / 2, 0.6);
+  const P = table.portal, Lk = table.lock;
+  label('ROOT SHELL', P.x, P.y - P.ry - 0.014, 0.0085, 0, 0.9);
+  label('DAEMON', Lk.x, Lk.y0 - 0.012, 0.0075, 0, 0.85);
+  if (table.orbitEntry) label('FORK', (table.orbitEntry.x0 + table.orbitEntry.x1) / 2, table.orbitEntry.y0 - 0.012, 0.009, 0, 0.85);
+  const tg = t => t.pts.reduce((a, p) => [a[0] + p[0] / t.pts.length, a[1] + p[1] / t.pts.length], [0, 0]);
+  const up = (table.targets || []).filter(t => t.bank === 1).map(tg), low = (table.targets || []).filter(t => t.bank === 0).map(tg);
+  if (up.length) label('GREP -R', up[1][0] + 0.035, up[1][1], 0.0062, -Math.PI / 2, 0.8);
+  if (low.length) label('LS -LA', low[1][0] + 0.035, low[1][1], 0.0062, -Math.PI / 2, 0.8);
+  const bs = lampLayout().find(l => l.id === 'ball_save');
+  if (bs) label('SHOOT AGAIN', bs.x, bs.y + 0.02, 0.0068, 0, 0.75);
+  const b0 = lampLayout().find(l => l.id === 'bonus0');
+  if (b0) label('BONUS', 0.0, b0.y + 0.018, 0.008, 0, 0.7);
 
-  // the fallopian tubes: from the ovaries at the outlanes down to the drain, drawn like
+  // the fallopian tubes: from the ovaries at the outlane posts down to the drain, drawn like
   // an old anatomical engraving
-  drawTubes(g, X, Y, S);
+  drawTubes(g, X, Y, S, table);
 
   // sockets for the lamp inserts (the glowing glass sits on top in 3D)
   for (const p of lampLayout()) {
@@ -147,62 +144,67 @@ export function paintPlayfield(table) {
 
   // outline the walls lightly so the art follows the table
   g.strokeStyle = 'rgba(255,190,170,0.18)'; g.lineWidth = 2;
-  for (const s of table.segs) {
-    if (s.ax === s.bx && s.ay === s.by) continue;
-    g.beginPath(); g.moveTo(X(s.ax), Y(s.ay)); g.lineTo(X(s.bx), Y(s.by)); g.stroke();
+  for (const w of table.walls) {
+    g.beginPath(); w.pts.forEach(([x, y], k) => k ? g.lineTo(X(x), Y(y)) : g.moveTo(X(x), Y(y))); if (w.closed) g.closePath(); g.stroke();
   }
   // the lips scoop and the portal mouth
   const sx = X(table.saucer.x), sy = Y(table.saucer.y);
   const ph = g.createRadialGradient(X(table.portal.x), Y(table.portal.y), 0, X(table.portal.x), Y(table.portal.y), S(table.portal.rx * 1.3));
   ph.addColorStop(0, 'rgba(0,0,0,0.95)'); ph.addColorStop(0.6, 'rgba(40,6,16,0.8)'); ph.addColorStop(1, 'rgba(60,20,25,0)');
   g.fillStyle = ph; g.beginPath(); g.ellipse(X(table.portal.x), Y(table.portal.y), S(table.portal.rx * 1.3), S(table.portal.ry * 1.3), 0, 0, Math.PI * 2); g.fill();
-  const hole = g.createRadialGradient(sx, sy, 0, sx, sy, S(0.02));
-  hole.addColorStop(0, '#000'); hole.addColorStop(0.75, '#140409'); hole.addColorStop(1, 'rgba(60,20,25,0)');
-  g.fillStyle = hole; g.beginPath(); g.arc(sx, sy, S(0.02), 0, Math.PI * 2); g.fill();
+
 
   // apron area and drain are covered; paint the wordmark between the flippers
   g.font = `200 ${S(0.012)}px "Avenir Next", "Futura", sans-serif`; g.fillStyle = 'rgba(255,210,190,0.45)';
-  spaced(g, 'K I S S', X(0), Y(0.135));
+  spaced(g, 'K I S S', X(table.post.x), Y(table.post.y + 0.07));
   return c;
 }
 
 function spaced(g, txt, x, y) { g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(txt, x, y); }
 
 /** Where the lamp inserts sit, and their shape. Shared by the painting and the 3D lamps. */
-export function lampLayout() {
-  const L = [];
-  // the word, round the top of the lips ring: S E X O S K I S S (his G R A V E Y A R D)
-  const word = 'SEXOSKISS';
-  for (let i = 0; i < 9; i++) {
-    const a = Math.PI * (0.92 - 0.84 * i / 8);
-    L.push({ id: `letter${i}`, group: 'letters', shape: 'circle', x: 0.112 * Math.cos(a), y: 0.40 + 0.112 * Math.sin(a), r: 0.0072, color: '#ffb59a', text: word[i] });
+let LAMPS = [];
+export function lampLayout() { return LAMPS; }
+/**
+ * His lamp layout (board.lamps.json), placed in our coordinates and given our shapes and
+ * colours. `toTable(u, v)` converts his table units; `bumpers` lets ring lamps follow the roses.
+ */
+export function setLamps(json, toTable, bumpers) {
+  const word = 'SEXOSKISS', tilt = 0.194659, z0 = -1.92443;
+  const out = [];
+  for (const l of json.lamps) {
+    const [x, y] = toTable(l.pos[0], (l.pos[1] - z0) / Math.cos(tilt));
+    const base = { x, y, order: l.order ?? 0 };
+    const n = parseInt((l.name.match(/(\d+)/) || [0, 1])[1], 10);
+    switch (l.group) {
+      case 'letters': out.push({ ...base, id: `letter${l.order}`, group: 'letters', shape: 'circle', r: 0.0072, color: '#ffb59a', text: word[l.order] }); break;
+      case 'bumpers': {
+        let best = 0, bd = 9; (bumpers || []).forEach((b, k) => { const d = Math.hypot(b.x - x, b.y - y); if (d < bd) { bd = d; best = b.id; } });
+        out.push({ ...base, id: `bumper${best}`, group: 'bumpers', shape: 'circle', r: 0.006, color: '#ff8fa3' }); break;
+      }
+      case 'lanes': out.push({ ...base, id: `lane${l.order - 1}`, group: 'lanes', shape: 'pill', r: 0.007, color: '#ffc9a8' }); break;
+      case 'jackpot': out.push({ ...base, id: 'jackpot', shape: 'star', r: 0.011, color: '#ffd28c' }); break;
+      case 'tombs': out.push({ ...base, id: `target${n - 1}`, group: 'targets', shape: 'diamond', r: 0.0075, color: '#ff8fa3' }); break;
+      case 'bonus': out.push({ ...base, id: `bonus${l.order}`, group: 'bonus', shape: 'heart', r: 0.0075, color: '#ffcfb5', text: l.label }); break;
+      case 'specials': out.push({ ...base, id: l.name, group: 'specials', shape: l.name === 'special' ? 'star' : 'heart', r: 0.009, color: l.name === 'special' ? '#ffd28c' : '#a8ffcf' }); break;
+      case 'ballsave': out.push({ ...base, id: 'ball_save', shape: 'heart', r: 0.014, color: '#ff5f7e' }); break;
+      case 'ritual': out.push({ ...base, id: `ritual${l.order}`, group: 'ritual', shape: 'circle', r: 0.004, color: '#ff9ec0' }); break;
+      case 'arrows': out.push({ ...base, id: `arrow${l.order}`, group: 'arrows', shape: 'arrow', w: 0.016, h: 0.02, color: '#ffc7a8' }); break;
+      case 'moon': out.push({ ...base, id: 'moon', shape: 'heart', r: 0.013, color: '#ff7a92' }); break;
+    }
   }
-  [[-0.068, 0.705], [0.068, 0.705], [0.0, 0.625]].forEach(([x, y], i) => L.push({ id: `bumper${i}`, group: 'bumpers', shape: 'circle', x, y: y - 0.036, r: 0.0055, color: '#ff8fa3' }));
-  for (let i = 0; i < 3; i++) L.push({ id: `lane${i}`, group: 'lanes', shape: 'circle', x: -0.06 + 0.06 * i, y: 0.80, r: 0.0105, color: '#ffc9a8' });
-  L.push({ id: 'jackpot', shape: 'arrow', x: -0.098, y: 0.462, w: 0.026, h: 0.036, rot: 0, color: '#ffd28c' });
-  for (let i = 0; i < 3; i++) L.push({ id: `target${i}`, group: 'targets', shape: 'circle', x: 0.19, y: 0.428 + 0.034 * (2 - i), r: 0.0062, color: '#ff8fa3' });
-  for (let i = 0; i < 3; i++) L.push({ id: `target${3 + i}`, group: 'targets', shape: 'circle', x: -0.152 + 0.024 * i, y: 0.722 - 0.012 * i, r: 0.0055, color: '#ff8fa3' });
-  for (let i = 0; i < 4; i++) L.push({ id: `bonus${i}`, group: 'bonus', shape: 'circle', x: -0.045 + 0.03 * i, y: 0.285, r: 0.0075, color: '#ffcfb5', text: `${i + 2}x` });
-  L.push({ id: 'extra_ball', group: 'specials', shape: 'circle', x: -0.032, y: 0.238, r: 0.0075, color: '#a8ffcf' });
-  L.push({ id: 'special', group: 'specials', shape: 'circle', x: 0.032, y: 0.238, r: 0.0075, color: '#ffd28c' });
-  L.push({ id: 'ball_save', shape: 'heart', x: 0, y: 0.18, r: 0.016, color: '#ff5f7e' });
-  for (let i = 0; i < 8; i++) { const a = i / 8 * Math.PI * 2 + 0.2; L.push({ id: `ritual${i}`, group: 'ritual', shape: 'circle', x: 0.118 * Math.cos(a), y: 0.672 + 0.1 * Math.sin(a), r: 0.004, color: '#ff9ec0' }); }
-  for (let i = 0; i < 3; i++) L.push({ id: `arrow${i}`, group: 'arrows', shape: 'arrow', x: 0.2525, y: 0.30 + 0.12 * i, w: 0.018, h: 0.024, rot: 0, color: '#ffc7a8' });
-  L.push({ id: 'moon', shape: 'heart', x: 0.0, y: 0.952, r: 0.013, color: '#ff7a92' });
-  L.push({ id: 'lock', shape: 'arrow', x: 0.025, y: 0.462, w: 0.022, h: 0.03, rot: 0, color: '#c89bff' });
-  for (let i = 0; i < 3; i++) L.push({ id: `lockheart${i}`, group: 'locks', shape: 'heart', x: 0.058 + 0.016 * i, y: 0.472, r: 0.005, color: '#c89bff' });
-  L.push({ id: 'fork', shape: 'arrow', x: -0.162, y: 0.595, w: 0.02, h: 0.028, rot: 0.32, color: '#ffc7a8' });
-  L.push({ id: 'ramp', shape: 'arrow', x: 0.12, y: 0.545, w: 0.022, h: 0.03, rot: 0, color: '#ffc7a8' });
-  return L;
+  LAMPS = out;
+  return out;
 }
 
 /** Fallopian tubes and ovaries in fine rose-gold line work, like a vintage plate. */
-function drawTubes(g, X, Y, S) {
+function drawTubes(g, X, Y, S, table) {
   g.save();
   g.lineCap = 'round';
-  for (const s of [-1, 1]) {
-    // the tube winds from the ovary at the outlane down to the middle of the drain
-    const pts = [[0.216, 0.205], [0.235, 0.15], [0.215, 0.09], [0.16, 0.055], [0.1, 0.045], [0.045, 0.03]].map(([x, y]) => [X(s * x), Y(y)]);
+  for (const f of table.flanks) {
+    const s = f.x < table.post.x ? -1 : 1, cx = table.post.x, dy = table.drainY - 0.03;
+    // the tube winds from the ovary at the outlane post down to the middle of the drain
+    const pts = [[f.x, f.y], [f.x + s * 0.02, f.y - 0.06], [f.x, f.y - 0.12], [cx + s * 0.09, dy + 0.01], [cx + s * 0.03, dy]].map(([x, y]) => [X(x), Y(y)]);
     for (const [w, col] of [[S(0.012), 'rgba(140,50,60,0.35)'], [S(0.008), 'rgba(230,140,130,0.30)'], [S(0.002), 'rgba(255,215,200,0.55)']]) {
       g.lineWidth = w; g.strokeStyle = col; g.beginPath(); g.moveTo(pts[0][0], pts[0][1]);
       for (let i = 1; i < pts.length - 1; i++) { const mx = (pts[i][0] + pts[i + 1][0]) / 2, my = (pts[i][1] + pts[i + 1][1]) / 2; g.quadraticCurveTo(pts[i][0], pts[i][1], mx, my); }
@@ -218,7 +220,7 @@ function drawTubes(g, X, Y, S) {
       g.beginPath(); g.moveTo(x - nx, y - ny); g.lineTo(x + nx, y + ny); g.stroke();
     }
     // the ovary: a soft oval around the flank post, stippled
-    const ox = X(s * 0.216), oy = Y(0.205);
+    const ox = X(f.x), oy = Y(f.y);
     const og = g.createRadialGradient(ox, oy, 0, ox, oy, S(0.02));
     og.addColorStop(0, 'rgba(255,200,190,0.35)'); og.addColorStop(1, 'rgba(255,170,160,0)');
     g.fillStyle = og; g.beginPath(); g.ellipse(ox, oy, S(0.02), S(0.016), 0.3 * s, 0, Math.PI * 2); g.fill();
@@ -236,6 +238,9 @@ export function insertPath(g, p, S) {
   g.beginPath();
   if (p.shape === 'circle') g.arc(0, 0, S(p.r), 0, Math.PI * 2);
   else if (p.shape === 'heart') heart(g, 0, S(p.r * 0.35), S(p.r * 1.4));
+  else if (p.shape === 'pill') { const r = S(p.r); g.moveTo(-r * 1.6, -r); g.lineTo(r * 1.6, -r); g.arc(r * 1.6, 0, r, -Math.PI / 2, Math.PI / 2); g.lineTo(-r * 1.6, r); g.arc(-r * 1.6, 0, r, Math.PI / 2, Math.PI * 1.5); g.closePath(); }
+  else if (p.shape === 'diamond') { const r = S(p.r); g.moveTo(0, -r * 1.4); g.lineTo(r, 0); g.lineTo(0, r * 1.4); g.lineTo(-r, 0); g.closePath(); }
+  else if (p.shape === 'star') { const r = S(p.r); for (let k = 0; k < 10; k++) { const a = -Math.PI / 2 + k * Math.PI / 5, rr = k % 2 ? r * 0.45 : r; k ? g.lineTo(Math.cos(a) * rr, Math.sin(a) * rr) : g.moveTo(Math.cos(a) * rr, Math.sin(a) * rr); } g.closePath(); }
   else if (p.shape === 'arrow') {
     const w = S(p.w), h = S(p.h);
     g.moveTo(0, -h / 2); g.lineTo(w / 2, h * 0.1); g.lineTo(w * 0.2, h * 0.1); g.lineTo(w * 0.2, h / 2);

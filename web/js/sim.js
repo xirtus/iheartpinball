@@ -15,38 +15,43 @@ export const BALL_R = 0.0135;
 // state slots
 export const S = {
   MODE: 0, BALL: 1, PLAYING: 2, MULT: 3, SLING_MULT: 4, LOCKS: 5, MULTIBALL: 6, PLUNGER: 7, FLIP_L: 8, FLIP_R: 9,
-  SPINNER: 10, POST_RISE: 11, POST_UP: 12, POST_WARN: 13, FLANK_L: 14, FLANK_R: 15, TARGETS: 16, JACKPOT_LIT: 22,
+  FLIP_T: 10, POST_RISE: 11, POST_UP: 12, POST_WARN: 13, FLANK_L: 14, FLANK_R: 15, TARGETS: 16, JACKPOT_LIT: 22,
   BOOST: 23, EXTRA: 24, EXTRA_WINDOW: 25, MINI: 26, SAFETY: 27, PORTAL: 28, PORTAL_T: 29, BALLS: 30, TIME: 31,
   ORBITS: 32, JACKPOTS: 33, LOCKED: 34, VALENTINE: 35, BUMPER_LIT: 36, WAITING: 39, POST_ARMED: 40, BALL0: 64,
 };
 
-export async function loadSim(url = './sim.wasm') {
-  const bytes = await fetch(url).then(r => r.arrayBuffer());
+export async function loadSim(url = './sim.wasm', tableUrl = './assets/gy/table.bin') {
+  const [bytes, tbl] = await Promise.all([fetch(url).then(r => r.arrayBuffer()), fetch(tableUrl).then(r => { if (!r.ok) throw new Error('table data missing: run tools/convert-table.mjs'); return r.arrayBuffer(); })]);
   const { instance } = await WebAssembly.instantiate(bytes, {});
   const x = instance.exports;
-  x.pb_init((Math.random() * 0xffffffff) >>> 0 | 1);
   const mem = () => x.memory.buffer;
-  const geomN = x.pb_geom_count();
-  const geom = new Float32Array(mem(), x.pb_geom_ptr(), geomN * 9).slice();
+  const tf = new Float32Array(tbl);
+  const ptr = x.pb_table_buf(tf.length);
+  new Float32Array(mem(), ptr, tf.length).set(tf);
+  x.pb_init((Math.random() * 0xffffffff) >>> 0 | 1);
+  const g = new Float32Array(mem(), x.pb_geom_ptr(), x.pb_geom_len()).slice();
   const recs = [];
-  for (let i = 0; i < geomN; i++) recs.push(Array.from(geom.subarray(i * 9, i * 9 + 9)));
+  for (let i = 0; i < g.length;) { const n = g[i]; recs.push(Array.from(g.subarray(i + 1, i + n))); i += n; }
   const of = t => recs.filter(r => r[0] === t);
-  const lockRecs = of(6);
+  const poly = (r, at, n) => Array.from({ length: n }, (_, k) => [r[at + k * 2], r[at + k * 2 + 1]]);
+  const m5 = of(5)[0], lk = of(8)[0], pt = of(9)[0], po = of(10)[0];
   const table = {
-    segs: of(1).map(r => ({ ax: r[1], ay: r[2], bx: r[3], by: r[4], r: r[5], kind: r[6], id: r[7], oneWay: r[8] > 0 })),
-    bumpers: of(2).map(r => ({ x: r[1], y: r[2], r: r[3], id: r[4] })),
-    flippers: of(3).map(r => ({ px: r[1], py: r[2], len: r[3], r0: r[4], r1: r[5], rest: r[6], up: r[7], side: r[8] })),
-    ramp: of(4).map(r => [r[1], r[2], r[3]]),
-    lines: of(5).map(r => ({ x0: r[1], x1: r[2], y: r[3], kind: r[4], id: r[5] })),
-    saucer: { x: lockRecs[0][1], y: lockRecs[0][2], r: lockRecs[0][3] },
-    lockSlots: lockRecs.slice(1).map(r => ({ x: r[1], y: r[2] })),
-    misc: of(7).map(r => ({ rampX: r[1], rampY: r[2], ballR: r[3], plungerX: r[4], plungerY: r[5], plungerTravel: r[6] }))[0],
-    portal: of(8).map(r => ({ x: r[1], y: r[2], rx: r[3], ry: r[4], exitX: r[5], exitY: r[6] }))[0],
-    cherries: of(9).map(r => ({ x: r[1], y: r[2], r: r[3], id: r[4] })),
-    flanks: of(10).map(r => ({ x: r[1], y: r[2], r: r[3], id: r[4] })),
-    post: of(11).map(r => ({ x: r[1], y: r[2], r: r[3] }))[0],
-    cupids: of(12).map(r => ({ x0: r[1], x1: r[2], y0: r[3], y1: r[4], id: r[5] })),
+    walls: of(1).map(r => ({ id: r[1], closed: r[2] > 0.5, kind: r[3], pts: poly(r, 5, r[4]) })),
+    bumpers: of(2).map(r => ({ id: r[1], x: r[2], y: r[3], r: r[4], pts: poly(r, 6, r[5]) })),
+    targets: of(3).map(r => ({ id: r[1], bank: r[2], guard: r[3] > 0.5, pts: poly(r, 5, r[4]) })),
+    flippers: of(4).map(r => ({ id: r[1], side: r[2], px: r[3], py: r[4], len: r[5], r0: r[6], r1: r[7], rest: r[8], up: r[9] })),
+    serve: { x: m5[1], y: m5[2] }, lane: { x0: m5[3], x1: m5[4] }, travel: m5[5], drainY: m5[6],
+    lock: { x0: lk[1], x1: lk[2], y0: lk[3], y1: lk[4], x: (lk[1] + lk[2]) / 2, y: (lk[3] + lk[4]) / 2, slots: poly(lk, 5, 3), from: [lk[11], lk[12]] },
+    portal: { x: pt[1], y: pt[2], rx: pt[3], ry: pt[4], exitX: pt[5], exitY: pt[6] },
+    post: { x: po[1], y: po[2], r: po[3] },
+    flanks: of(11).map(r => ({ id: r[1], x: r[2], y: r[3], r: r[4] })),
+    cupids: of(14).map(r => ({ id: r[1], x0: r[2], x1: r[3], y0: r[4], y1: r[5] })),
+    lanterns: of(15).map(r => ({ id: r[1], x: r[2], y: r[3], r: r[4] })),
+    orbitEntry: of(12).map(r => ({ x0: r[1], x1: r[2], y0: r[3], y1: r[4] }))[0],
   };
+  table.saucer = { x: table.lock.x, y: table.lock.y };
+  const all = table.walls.flatMap(w => w.pts);
+  table.bounds = { x0: Math.min(...all.map(p => p[0])), x1: Math.max(...all.map(p => p[0])), y0: Math.min(...all.map(p => p[1])), y1: Math.max(...all.map(p => p[1])) };
   let state = new Float32Array(mem(), x.pb_state_ptr(), 128);
   let events = new Float32Array(mem(), x.pb_events_ptr(), 96 * 5);
   return {
