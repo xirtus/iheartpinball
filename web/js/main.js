@@ -425,8 +425,8 @@ function frame() {
   if (anim.plunger) anim.plunger.position.z = anim.plunger.userData.z0 + st[S.PLUNGER] * 0.045;
   const lockOpen = st[S.LOCKED] > 0 || st[S.MULTIBALL] ? 1 : 0;
   anim.lipsOpen = (anim.lipsOpen ?? 0) + (lockOpen - (anim.lipsOpen ?? 0)) * Math.min(1, dt * 4);
-  anim.upperLip.rotation.x = -anim.lipsOpen * 0.28;
-  anim.lipsMat.emissiveIntensity = lockOpen ? 0.25 + 0.25 * Math.sin(t * 5) : 0.02;
+  anim.upperLip.rotation.x = -0.22 - anim.lipsOpen * 0.25;
+  anim.lipsMat.emissiveIntensity = lockOpen ? 0.4 + 0.3 * Math.sin(t * 5) : 0.15;
   anim.kissLight.intensity = lockOpen ? 0.012 + 0.008 * Math.sin(t * 5) : 0;
   for (let i = 0; i < 3; i++) {
     const b = anim.bumpers[i], lit = st[S.BUMPER_LIT + i], boost = st[S.BOOST] > 0 ? 0.6 + 0.4 * Math.sin(t * 10) : 0;
@@ -452,6 +452,8 @@ function frame() {
     pt.swirl.rotation.y += dt * (active ? 9 : lit ? 3 : 0.8);
     pt.swirlMat.opacity = active ? 0.9 : lit ? 0.6 + 0.3 * Math.sin(t * 6) : 0.35;
     pt.light.intensity = active ? 0.05 : lit ? 0.02 : 0.004;
+    pt.mouth.upperPivot.rotation.x = -0.22 - (active ? 0.25 + 0.05 * Math.sin(t * 12) : lit ? 0.1 + 0.06 * Math.sin(t * 4) : 0);
+    pt.mouth.mat.emissiveIntensity = active ? 0.6 : lit ? 0.3 + 0.2 * Math.sin(t * 6) : 0.15;
   }
   for (const z of anim.cupids) { z.k = Math.max(0, z.k - dt * 0.8); z.mat.opacity = z.k * 0.6; }
   anim.candles.forEach((c, i) => {

@@ -59,6 +59,8 @@ export function buildTable(table, M, tex) {
   for (const s of table.segs) {
     const isPost = s.ax === s.bx && s.ay === s.by;
     if (s.kind === K.TARGET) continue;
+    // the scoop's soft back wall hides behind the lock's upper lip
+    if (!isPost && Math.hypot((s.ax + s.bx) / 2 - table.saucer.x, (s.ay + s.by) / 2 - table.saucer.y) < 0.04) continue;
     if (isPost) {
       rubberG.push(cyl(s.ax, s.ay, s.r, 0.022, 0, 18));
       capG.push(cyl(s.ax, s.ay, s.r * 0.55, 0.03, 0, 12));
@@ -223,9 +225,8 @@ export function buildTable(table, M, tex) {
   }
 
   // ---- the lips scoop (DAEMON): balls are kept here for multiball ----
-  const lips = makeLips(M);
-  lips.group.position.copy(T(table.saucer.x, table.saucer.y - 0.004, 0));
-  lips.group.scale.setScalar(0.8);
+  const lips = makeMouth(0.088, 0.022);
+  lips.group.position.copy(T(table.saucer.x, table.saucer.y - 0.002, 0));
   root.add(lips.group);
   anim.upperLip = lips.upperPivot;
   anim.lipsMat = lips.mat;
@@ -267,19 +268,32 @@ export function buildTable(table, M, tex) {
   {
     const P = table.portal;
     const g = new THREE.Group(); g.position.copy(T(P.x, P.y, 0.001));
-    const ring = new THREE.Mesh(new THREE.TorusGeometry(1, 0.08, 12, 48), M.roseGold);
-    ring.rotation.x = Math.PI / 2; ring.scale.set(P.rx, P.ry, 0.05); ring.position.y = 0.003; g.add(ring);
+    // his cave becomes a wide-open mouth in lipstick; the swirl spins in its throat
+    const mouth = makeMouth(P.rx * 3.4, P.ry * 1.5);
+    g.add(mouth.group);
     const swirlMat = new THREE.MeshBasicMaterial({ color: 0xff6f8f, transparent: true, opacity: 0.5, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide });
     const swirl = new THREE.Group();
     for (let i = 0; i < 6; i++) {
       const petal = new THREE.Mesh(new THREE.CircleGeometry(1, 20, 0, Math.PI * 0.55), swirlMat);
-      petal.rotation.x = -Math.PI / 2; petal.rotation.z = i / 6 * Math.PI * 2; petal.scale.set(P.rx * 0.85, P.ry * 0.85, 1); petal.position.y = 0.0015 + i * 0.0002;
+      petal.rotation.x = -Math.PI / 2; petal.rotation.z = i / 6 * Math.PI * 2; petal.scale.set(P.rx * 0.5, P.ry * 0.42, 1); petal.position.y = 0.0015 + i * 0.0002;
       swirl.add(petal);
     }
     g.add(swirl);
     const light = new THREE.PointLight(0xff5c8a, 0, 0.3, 2); light.position.y = 0.03; g.add(light);
     root.add(g);
-    anim.portal = { group: g, swirl, swirlMat, light };
+    anim.portal = { group: g, swirl, swirlMat, light, mouth };
+  }
+  // ---- the ramp entrance: a mouth standing up, the ramp running through it ----
+  {
+    // stands where the ramp has climbed enough for the ball to pass between the lips
+    const m = makeMouth(0.09, 0.038);
+    m.inside.visible = false;
+    m.upperPivot.rotation.x = 0;
+    const g = new THREE.Group(); g.add(m.group);
+    g.rotation.x = Math.PI / 2;
+    g.position.copy(T(0.124, 0.765, 0.072));
+    root.add(g);
+    anim.rampMouth = m;
   }
   // ---- cupid markers over the two slow-motion zones ----
   anim.cupids = table.cupids.map(z => {
@@ -370,6 +384,47 @@ function makeRose(r, mat) {
   const bud = new THREE.Mesh(new THREE.SphereGeometry(r * 0.2, 12, 10), mat); bud.scale.set(1, 1.3, 1); bud.position.y = r * 0.15; g.add(bud);
   g.scale.set(1, 0.7, 1);
   return g;
+}
+
+/** Glossy lipstick. */
+function lipstick() {
+  return new THREE.MeshPhysicalMaterial({ color: 0xb0102c, roughness: 0.16, metalness: 0.0, clearcoat: 1, clearcoatRoughness: 0.04, sheen: 0.6, sheenColor: new THREE.Color(0xff8aa0), emissive: 0x5a0012, emissiveIntensity: 0.15 });
+}
+let mouthTex = null;
+function mouthInside() {
+  if (!mouthTex) {
+    const c = document.createElement('canvas'); c.width = c.height = 128;
+    const g = c.getContext('2d'); const r = g.createRadialGradient(64, 64, 4, 64, 64, 64);
+    r.addColorStop(0, '#000'); r.addColorStop(0.55, '#14020a'); r.addColorStop(0.85, '#5a0d22'); r.addColorStop(1, '#9a2a44');
+    g.fillStyle = r; g.fillRect(0, 0, 128, 128);
+    mouthTex = new THREE.CanvasTexture(c); mouthTex.colorSpace = THREE.SRGBColorSpace;
+  }
+  return new THREE.MeshBasicMaterial({ map: mouthTex, color: 0xffffff });
+}
+/**
+ * An open mouth in lipstick, lying in the table plane (x across, -z up the table): the
+ * upper lip sits back and lifts, the lower lip comes forward, the dark inside between.
+ * `open` is the gap between the lips at the middle, in metres.
+ */
+export function makeMouth(width, open, mat = lipstick()) {
+  const loader = new SVGLoader();
+  const data = loader.parse(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 268 159"><path d="${LIPS_UPPER}"/><path d="${LIPS_LOWER}"/></svg>`);
+  const s = width / 268, depth = 10;
+  const mk = path => {
+    const geo = new THREE.ExtrudeGeometry(SVGLoader.createShapes(path), { depth, bevelEnabled: true, bevelThickness: 4, bevelSize: 3, bevelSegments: 5, curveSegments: 28 });
+    geo.translate(-134, -87, 0); geo.scale(s, s, s); geo.rotateX(Math.PI / 2); geo.translate(0, (depth + 4) * s, 0);
+    const m = new THREE.Mesh(geo, mat); m.castShadow = true; m.receiveShadow = true; return m;
+  };
+  const group = new THREE.Group();
+  const upperPivot = new THREE.Group(), hingeZ = -82 * s - open / 2;
+  upperPivot.position.set(0, 0, hingeZ);
+  const upper = mk(data.paths[0]); upper.position.z = -hingeZ - open / 2; upperPivot.add(upper);
+  upperPivot.rotation.x = -0.22;
+  const lower = mk(data.paths[1]); lower.position.z = open / 2;
+  const inside = new THREE.Mesh(new THREE.CircleGeometry(1, 40), mouthInside());
+  inside.rotation.x = -Math.PI / 2; inside.scale.set(width * 0.33, open * 0.5 + 0.004, 1); inside.position.y = 0.0007;
+  group.add(inside, upperPivot, lower);
+  return { group, upperPivot, lower, inside, mat };
 }
 
 /** The SexOS lips as two extruded pieces; the upper lip lifts on a hinge to open the mouth. */
